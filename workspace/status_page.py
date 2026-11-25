@@ -207,6 +207,7 @@ class WorkspaceStatusMixin(object):
         self.status_table.setHorizontalHeaderLabels(cols)
         self.status_table.setEditTriggers(QtWidgets.QAbstractItemView.NoEditTriggers)
         self.status_table.setSelectionBehavior(QtWidgets.QAbstractItemView.SelectRows)
+        self.status_table.setSelectionMode(QtWidgets.QAbstractItemView.ExtendedSelection)     # Ctrl / Shift: several assets
         self.status_table.verticalHeader().setVisible(False)
         self.status_table.setAlternatingRowColors(False)
         self.status_table.setSortingEnabled(True)
@@ -338,48 +339,82 @@ class WorkspaceStatusMixin(object):
         except Exception:
             pass
 
-    def _status_menu(self, pos):
-        """Right-click a row: copy the model / CC / rig path (or open its folder). Read only - nothing is changed."""
+    def _status_selected_rows(self, pos=None):
+        """The row dicts of every selected table row (the clicked row if it is not part of the selection)."""
         t = self.status_table
-        it = t.itemAt(pos)
-        if it is None:
+        rows = sorted({i.row() for i in t.selectionModel().selectedRows()})
+        if pos is not None:
+            it = t.itemAt(pos)
+            if it is not None and it.row() not in rows:
+                rows = [it.row()]
+                t.selectRow(it.row())
+        out = []
+        for ro in rows:
+            a_it, t_it = t.item(ro, 0), t.item(ro, 1)
+            if a_it is None or t_it is None:
+                continue
+            r = next((x for x in self._status_rows if x["asset"] == a_it.text() and x["type"] == t_it.text()), None)
+            if r:
+                out.append(r)
+        return out
+
+    def _status_menu(self, pos):
+        """Right-click: copy the model / CC / rig path or open its folder - for ALL selected assets at once.
+        Read only - nothing is changed."""
+        t = self.status_table
+        if t.itemAt(pos) is None:
             return
-        asset, atype = t.item(it.row(), 0).text(), t.item(it.row(), 1).text()
-        r = next((x for x in self._status_rows if x["asset"] == asset and x["type"] == atype), None)
-        if not r:
+        rs = self._status_selected_rows(pos)
+        if not rs:
             return
+        suffix = " (%d assets)" % len(rs) if len(rs) > 1 else ""
         menu = QtWidgets.QMenu(self)
         acts = {}
         for key, name in (("model", "model"), ("cc", "CC"), ("rig", "rig")):
-            a = menu.addAction("Copy %s path" % name)
-            a.setEnabled(bool(r[key]))
-            acts[a] = ("copy", r[key])
+            paths = [r[key] for r in rs if r[key]]
+            a = menu.addAction("Copy %s path%s" % (name, suffix))
+            a.setEnabled(bool(paths))
+            acts[a] = ("copy", paths)
         menu.addSeparator()
         for key, name in (("model", "model"), ("cc", "CC"), ("rig", "rig")):
-            a = menu.addAction("Open %s folder" % name)
-            a.setEnabled(bool(r[key]))
-            acts[a] = ("open", r[key])
+            folders = []
+            for r in rs:
+                if r[key]:
+                    d = os.path.dirname(r[key])
+                    if d not in folders:
+                        folders.append(d)
+            a = menu.addAction("Open %s folder%s" % (name, suffix))
+            a.setEnabled(bool(folders))
+            acts[a] = ("open", folders)
         col = t.currentColumn()
         key = {2: "model", 3: "model", 4: "cc", 5: "cc", 6: "rig", 7: "rig"}.get(col, "")
-        a = menu.addAction("Copy this cell's path")
-        a.setEnabled(bool(key))
-        acts[a] = ("copy", r.get(key, "") if key else "")
+        paths = [r.get(key, "") for r in rs if key and r.get(key, "")]
+        a = menu.addAction("Copy this cell's path%s" % suffix)
+        a.setEnabled(bool(paths))
+        acts[a] = ("copy", paths)
         gp = t.viewport().mapToGlobal(pos)
         try:
             ch = menu.exec(gp)
         except AttributeError:
             ch = menu.exec_(gp)
         if ch in acts:
-            kind, p = acts[ch]
-            if not p:
+            kind, items = acts[ch]
+            if not items:
                 return
             if kind == "copy":
-                QtWidgets.QApplication.clipboard().setText(p.replace("\\", "/"))
+                QtWidgets.QApplication.clipboard().setText("\n".join(p.replace("\\", "/") for p in items))
             else:
-                try:
-                    os.startfile(os.path.dirname(p))
-                except Exception:
-                    pass
+                if len(items) > 8:
+                    ok = QtWidgets.QMessageBox.question(
+                        self, "Open folders", "Open %d folders?" % len(items),
+                        QtWidgets.QMessageBox.Yes | QtWidgets.QMessageBox.No, QtWidgets.QMessageBox.No)
+                    if ok != QtWidgets.QMessageBox.Yes:
+                        return
+                for d in items:
+                    try:
+                        os.startfile(d)
+                    except Exception:
+                        pass
 
     def status_refresh(self):
         cat = self.status_project.currentData() or ""

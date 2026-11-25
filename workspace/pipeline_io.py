@@ -153,7 +153,14 @@ class WorkspacePipelineIoMixin(object):
         if self.lod_list.count() == 0 and not [i for i in self.graph_widget.graph_view.scene.items() if isinstance(i, RigNode)]: return
         data = self.get_current_pipeline_data()
         timestamp = time.strftime("%Y%m%d_%H%M%S")
-        filepath = os.path.join(self.session_manager.autosave_dir, f"autosave_{id(self)}_{timestamp}.json").replace("\\", "/")
+        # name = run id (when this Maya/KRT started) + this session's id + its tab position, so a crash recovery can bring back
+        # every session that was open, in the same order
+        run_id = getattr(self.main_window, "run_id", "00000000000000")
+        try:
+            tab_idx = self.main_window.session_stack.indexOf(self)
+        except Exception:
+            tab_idx = 0
+        filepath = os.path.join(self.session_manager.autosave_dir, f"autosave_{run_id}_{id(self)}_{max(tab_idx, 0)}_{timestamp}.json").replace("\\", "/")
         try:
             with open(filepath, 'w') as f: json.dump(data, f, indent=4)
             self.session_manager.add_autosave(filepath)

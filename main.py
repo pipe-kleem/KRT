@@ -42,6 +42,7 @@ class KRT_Tool(MayaQWidgetBaseMixin, QtWidgets.QDialog):
         self.setObjectName("KRT_Window")
         
         self.session = SessionManager()
+        self.run_id = time.strftime("%Y%m%d%H%M%S")      # tags every autosave of this run (crash recovery of all open sessions)
         
         self.setup_ui()
         self.apply_style()
@@ -229,9 +230,14 @@ class KRT_Tool(MayaQWidgetBaseMixin, QtWidgets.QDialog):
                 "closed unexpectedly, e.g. while building a rig.\n"
             )
 
-        backup_path, backup_when = self._find_latest_backup()
-        if backup_path:
-            lines.append("A backup from {} is available:\n{}\n\nRestore it now?".format(backup_when, backup_path))
+        backups, backup_when = self._find_latest_backups()
+        backup_path = backups[0] if backups else None
+        if backups:
+            if len(backups) > 1:
+                lines.append("{} sessions were open. Backups from {} are available:\n{}\n\nRestore all {} sessions now?".format(
+                    len(backups), backup_when, "\n".join(os.path.basename(p) for p in backups), len(backups)))
+            else:
+                lines.append("A backup from {} is available:\n{}\n\nRestore it now?".format(backup_when, backups[0]))
             buttons = QtWidgets.QMessageBox.Yes | QtWidgets.QMessageBox.No
         else:
             lines.append("No backup was found to restore.")
@@ -243,10 +249,40 @@ class KRT_Tool(MayaQWidgetBaseMixin, QtWidgets.QDialog):
         box.setText("\n".join(lines))
         box.setStandardButtons(buttons)
         result = box.exec() if IS_PYSIDE6 else box.exec_()
-        if backup_path and result == QtWidgets.QMessageBox.Yes:
-            curr_ws = self.session_stack.currentWidget()
-            if curr_ws:
-                curr_ws.load_pipeline_from_file(backup_path)
+        if backups and result == QtWidgets.QMessageBox.Yes:
+            first_ws = self.session_stack.currentWidget()
+            if first_ws:
+                first_ws.load_pipeline_from_file(backups[0])           # the open (empty) tab takes the first session
+            for path in backups[1:]:                                    # every other session gets its own tab
+                self.create_new_session(load_path=path)
+            if len(backups) > 1:
+                self.tab_bar.setCurrentIndex(0)
+
+    def _find_latest_backups(self):
+        """-> ([paths], when). The newest autosave of EVERY session that was open in the last run, in tab order.
+        File names: autosave_<run>_<session>_<tab>_<time>.json. Old-style names (no run id) give just the newest one."""
+        rx = re.compile(r"^autosave_(\d{14})_(\d+)_(\d+)_(\d{8}_\d{6})\.json$")
+        files = [p for p in self.session.data.get("autosave_files", []) if os.path.isfile(p)]
+        if not files:
+            return [], None
+        newest = files[0]
+        m = rx.match(os.path.basename(newest))
+        if not m:
+            path, when = self._find_latest_backup()
+            return ([path] if path else []), when
+        run = m.group(1)
+        best = {}
+        for p in files:                                   # newest first: keep the first per session
+            mm = rx.match(os.path.basename(p))
+            if mm and mm.group(1) == run and mm.group(2) not in best:
+                best[mm.group(2)] = (int(mm.group(3)), p, mm.group(4))
+        ordered = sorted(best.values(), key=lambda t: t[0])
+        when = "an unknown time"
+        try:
+            when = time.strftime("%Y-%m-%d %H:%M", time.strptime(max(t[2] for t in ordered), "%Y%m%d_%H%M%S"))
+        except Exception:
+            pass
+        return [t[1] for t in ordered], when
 
     def _find_latest_backup(self):
         """The most recent auto-saved backup that still exists on disk,
@@ -303,6 +339,10 @@ class KRT_Tool(MayaQWidgetBaseMixin, QtWidgets.QDialog):
                 view = getattr(ws, "pb_camera_view", None)
                 if view is not None:
                     view.stop()
+            except Exception:
+                pass
+            try:
+                self.session.remove_autosaves_for(id(ws))
             except Exception:
                 pass
             self.session_stack.removeWidget(ws)

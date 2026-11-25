@@ -140,7 +140,22 @@ class SessionManager:
 
     def add_autosave(self, path):
         self.data["autosave_files"].insert(0, path)
-        self.data["autosave_files"] = self.data["autosave_files"][:20] 
+        self.data["autosave_files"] = self.data["autosave_files"][:60]      # several sessions x a few saves each
+        self.save_session()
+
+    def remove_autosaves_for(self, ws_id):
+        """A session tab was closed on purpose: forget its autosaves so crash recovery does not bring it back."""
+        pat = re.compile(r"^autosave_\d{14}_%d_" % int(ws_id))
+        keep = []
+        for p in self.data.get("autosave_files", []):
+            if pat.match(os.path.basename(p)):
+                try:
+                    os.remove(p)
+                except OSError:
+                    pass
+            else:
+                keep.append(p)
+        self.data["autosave_files"] = keep
         self.save_session()
 
     def get_notes(self):

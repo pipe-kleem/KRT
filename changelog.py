@@ -6,6 +6,12 @@ Keep it newest-first. The newest entry should match __version__ in __init__.py.
 """
 
 ENTRIES = [
+    {"version": "46.51", "date": "2026-11-27 15:00", "changes": [
+        "Rig & Model Status: summary boxes per type (Characters / Props / Locations) with model and rig done / left; click a box to isolate those assets, click empty space to show all.",
+        "Rig & Model Status: props and locations count workfileModel_lod as their model (characters still use workfileMaster_model only).",
+        "Rig Builder: version badge (red = some panel is not on its latest version, green = all latest). Left-click updates all panels to latest, right-click lists what is outdated. Every Versions menu has 'Update to latest'.",
+        "SkinCluster panel: with Scale Control(s) filled in, load order is now scale -> unbind -> load skin -> restore the scale.",
+    ]},
     {"version": "46.50", "date": "2026-11-21 12:00", "changes": [
         "Crash recovery now restores ALL sessions that were open: every session tab is autosaved (with its tab position) and, after a crash, KRT offers to reopen them all in the same order, each in its own tab.",
         "A session tab you close on purpose is forgotten, so it is not brought back by the next recovery.",

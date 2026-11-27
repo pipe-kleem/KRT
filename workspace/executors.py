@@ -680,6 +680,63 @@ class WorkspaceExecutorsMixin(object):
             traceback.print_exc()
             return None
 
+    def run_scaled_skin_load(self, meshes, controls, scale_value, loader):
+        """SkinCluster panel with Scale Control(s) filled in. Order:
+        1) scale every listed control to scale_value, 2) unbind the meshes' existing skinClusters,
+        3) load the skin (loader() -> (success, msg)), 4) put every control back to its original scale
+        (always, even if the load fails). Returns whatever loader returns, or (False, msg) on a setup error."""
+        from ..utils.skin import find_mesh_skincluster, _bind_poses_for_joints
+        meshes = [m.strip() for m in (meshes or []) if m and m.strip()]
+        controls = [c.strip() for c in (controls or []) if c and c.strip()]
+        originals = {}
+        for control in controls:
+            if not cmds.objExists(control):
+                return False, "Scale control '{}' does not exist in the scene.".format(control)
+            try:
+                originals[control] = cmds.getAttr(control + ".scale")[0]
+            except Exception:
+                return False, "Could not read the current scale of '{}'.".format(control)
+        scaled = []
+        try:
+            if float(scale_value) != 1.0:
+                for control in controls:
+                    try:
+                        cmds.setAttr(control + ".scale", scale_value, scale_value, scale_value)
+                        scaled.append(control)
+                    except Exception as e:
+                        return False, ("Could not scale '{}' to {} (is it locked or connected?): {}"
+                                       .format(control, scale_value, e))
+            # unbind whatever skin the meshes carry now, so the load binds fresh at the scaled pose
+            for obj in meshes:
+                if not cmds.objExists(obj):
+                    continue
+                try:
+                    sc = find_mesh_skincluster(obj)
+                    if not sc:
+                        continue
+                    joints = cmds.skinCluster(sc, query=True, influence=True) or []
+                    shapes = cmds.ls(obj, dag=True, shapes=True, noIntermediate=True) or []
+                    if shapes:
+                        cmds.skinCluster(shapes[0], edit=True, unbind=True)
+                    for pose in _bind_poses_for_joints(joints):
+                        try:
+                            cmds.delete(pose)
+                        except Exception:
+                            pass
+                except Exception as e:
+                    cmds.warning("[KRT] Could not unbind '{}': {}".format(obj, e))
+            result = loader()
+        finally:
+            for control in scaled:
+                try:
+                    cmds.setAttr(control + ".scale", *originals[control])
+                except Exception:
+                    cmds.warning("[KRT] '{}' could not be scaled back to {} - check it by hand."
+                                 .format(control, tuple(originals[control])))
+        if controls:
+            cmds.warning("[KRT] Skin loaded with {} scaled to {}, then restored.".format(", ".join(controls), scale_value))
+        return result
+
     def run_reskin_logic(self, meshes, controls=None, scale_value=1.0):
         """Scale zero or more controls up, re-skin the given meshes, then put
         every control back exactly where it was - the SkinCluster panel's

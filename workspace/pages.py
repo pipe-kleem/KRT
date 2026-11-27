@@ -195,6 +195,20 @@ class WorkspacePagesMixin(object):
         self.btn_rig_dots.clicked.connect(self.show_rig_header_menu)
         header_layout.addWidget(self.btn_rig_dots)
 
+        # Versions badge: red = some panel is not on its latest version, green = all latest.
+        # Left click = update every panel to latest; right click = list what is outdated.
+        self.btn_ver_status = QtWidgets.QPushButton("\u25cf")
+        self.btn_ver_status.setFixedWidth(28)
+        self.btn_ver_status.setContextMenuPolicy(QtCore.Qt.CustomContextMenu)
+        self.btn_ver_status.customContextMenuRequested.connect(self.show_versions_report)
+        self.btn_ver_status.clicked.connect(self.update_all_to_latest)
+        header_layout.addWidget(self.btn_ver_status)
+        self._ver_badge_timer = QtCore.QTimer(self)
+        self._ver_badge_timer.setInterval(4000)
+        self._ver_badge_timer.timeout.connect(self.refresh_versions_badge)
+        self._ver_badge_timer.start()
+        QtCore.QTimer.singleShot(1500, self.refresh_versions_badge)
+
         self.chk_cache_build = QtWidgets.QCheckBox("Cache steps during build")
         self.chk_cache_build.setChecked(True)
         self.chk_cache_build.setToolTip(
@@ -431,6 +445,63 @@ class WorkspacePagesMixin(object):
                 n += 1
         cmds.warning("[KRT] {} {} panel(s).".format("Collapsed" if state else "Expanded", n))
         return n
+
+    def _outdated_panels(self, fresh=False):
+        rep = []
+        for panel in self._iter_all_panels():
+            if hasattr(panel, "version_report"):
+                try:
+                    rep.extend((panel, r) for r in panel.version_report(fresh=fresh))
+                except Exception:
+                    pass
+        return rep
+
+    def refresh_versions_badge(self, fresh=False):
+        btn = getattr(self, "btn_ver_status", None)
+        if btn is None:
+            return
+        try:
+            rep = self._outdated_panels(fresh=fresh)
+        except Exception:
+            return
+        base = "QPushButton { background: #333; border: 1px solid %s; padding: 6px; border-radius: 3px; font-size: 14px; color: %s; }"
+        if rep:
+            btn.setStyleSheet(base % ("#e57373", "#ef5350"))
+            btn.setToolTip("%d path(s) are not on the latest version.\nLeft-click: update all to latest.  Right-click: see which." % len(rep))
+        else:
+            btn.setStyleSheet(base % ("#81c784", "#66bb6a"))
+            btn.setToolTip("All panels are on their latest version.")
+
+    def show_versions_report(self, *_):
+        rep = self._outdated_panels(fresh=True)
+        self.refresh_versions_badge()
+        menu = QtWidgets.QMenu(self)
+        menu.setStyleSheet("background-color: #252526; color: white; border: 1px solid #2bb5a8;")
+        if not rep:
+            menu.addAction("All panels are on the latest version").setEnabled(False)
+        for _panel, (label, _w, cur, newer) in rep:
+            a = menu.addAction("%s:  %s  ->  %s" % (label, os.path.basename(cur), os.path.basename(newer)))
+            a.setEnabled(False)
+        if rep:
+            menu.addSeparator()
+            act = menu.addAction("Update all to latest")
+        else:
+            act = None
+        pos = QtGui.QCursor.pos()
+        chosen = menu.exec(pos) if IS_PYSIDE6 else menu.exec_(pos)
+        if act is not None and chosen is act:
+            self.update_all_to_latest()
+
+    def update_all_to_latest(self, *_):
+        n = 0
+        for panel in list(self._iter_all_panels()):
+            if hasattr(panel, "update_to_latest"):
+                try:
+                    n += panel.update_to_latest()
+                except Exception as e:
+                    cmds.warning("[KRT] Update to latest failed for a panel: %s" % e)
+        cmds.warning("[KRT] Updated %d path(s) to the latest version." % n)
+        self.refresh_versions_badge(fresh=True)
 
     def show_rig_header_menu(self):
         """The "..." button next to Rig Name (Stage 36): right now this is

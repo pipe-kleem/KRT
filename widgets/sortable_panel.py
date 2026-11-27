@@ -234,17 +234,14 @@ class SortablePanel(CollapseMixin, SelectableMixin, CacheMixin, QtWidgets.QFrame
             # every control is restored - all with no button to press.
             reskin_row = QtWidgets.QHBoxLayout()
             reskin_row.setContentsMargins(25, 0, 0, 0)
-            reskin_row.addWidget(QtWidgets.QLabel("Re-Skin after Load - Scale Control(s):"))
+            reskin_row.addWidget(QtWidgets.QLabel("Scale Control(s) during Load:"))
             self.reskin_ctl_field = QtWidgets.QLineEdit()
             self.reskin_ctl_field.setPlaceholderText(
-                "Control(s) to scale during the rebind, comma-separated - leave empty to skip re-skin entirely...")
+                "Control(s) to scale while the skin loads, comma-separated - leave empty to skip scaling...")
             self.reskin_ctl_field.setToolTip(
-                "One or more controls (comma-separated) to temporarily scale while the "
-                "mesh(es) are re-bound, then restore.\n\n"
-                "This field is also the on/off switch for the whole Re-Skin feature: "
-                "leave it EMPTY and Load Skin does nothing extra (no re-skin, no "
-                "scaling) - fill in at least one control and re-skin runs automatically "
-                "every time this panel loads its skin weights.")
+                "One or more controls (comma-separated).\nOrder on every load: scale them to Scale -> "
+                "unbind the mesh(es) -> load the skin -> restore the original scale.\n\n"
+                "Leave it EMPTY to load the skin with no scaling.")
             reskin_row.addWidget(self.reskin_ctl_field)
             btn_get_reskin_ctl = QtWidgets.QPushButton("Get Selected")
             btn_get_reskin_ctl.setToolTip("Store all currently selected controls into this field.")
@@ -2052,6 +2049,51 @@ class SortablePanel(CollapseMixin, SelectableMixin, CacheMixin, QtWidgets.QFrame
             self.field.setToolTip(base_tip)
         return state
 
+    def version_report(self, fresh=False):
+        """-> list of (label, widget, current_path, newer_path) for every version-aware path field of this panel
+        that is NOT on the latest version. Read only."""
+        out = []
+        title = self.title_edit.text() if hasattr(self, "title_edit") else self.p_type
+        try:
+            from ..utils import version_check
+        except Exception:
+            return out
+        if hasattr(self, "btn_versions") and hasattr(self, "field"):
+            raw = self.field.text().strip()
+            if raw and "\n" not in raw and len(raw) < 260:
+                try:
+                    path = (self.workspace.resolve_path(raw) or "").strip()
+                    state, newer = version_check.latest_info(path, fresh=fresh, loose=self.p_type in ("SCRIPT", "GLOBAL_SCRIPT"))
+                    if state == "old" and newer:
+                        out.append((title, self.field, path, newer))
+                except Exception:
+                    pass
+        if hasattr(self, "blend_field"):
+            raw = self.blend_field.text()
+            if raw.strip():
+                try:
+                    path = (self.workspace.resolve_path(raw) or "").strip()
+                    state, newer = self._blend_latest_info(path)
+                    if state == "old" and newer:
+                        out.append((title + " (Blender file)", self.blend_field, path, newer))
+                except Exception:
+                    pass
+        return out
+
+    def update_to_latest(self):
+        """Point every outdated path field of this panel at its newest version. Returns how many were changed."""
+        n = 0
+        for _label, widget, _cur, newer in self.version_report(fresh=True):
+            widget.setText(self.workspace.relativize_path(newer.replace("\\", "/")))
+            n += 1
+        if n:
+            if hasattr(self, "btn_versions"):
+                self._field_version_check(fresh=True)
+            if hasattr(self, "blend_field"):
+                self._autofill_asset_name()
+                self._check_blend_version()
+        return n
+
     def _field_versions_menu(self):
         """Left-click menu on the Versions button: every version with its saved date; pick one to switch."""
         from ..utils import version_check, version_label
@@ -2061,6 +2103,8 @@ class SortablePanel(CollapseMixin, SelectableMixin, CacheMixin, QtWidgets.QFrame
         menu = QtWidgets.QMenu(self)
         menu.setStyleSheet("background-color: #252526; color: white; border: 1px solid #2bb5a8;")
         a_refresh = menu.addAction("Refresh check")
+        a_latest = menu.addAction("Update to latest")
+        a_latest.setEnabled(bool(self.version_report(fresh=True)))
         menu.addSeparator()
         if not versions:
             a = menu.addAction("No files found (the file is missing)")
@@ -2077,6 +2121,8 @@ class SortablePanel(CollapseMixin, SelectableMixin, CacheMixin, QtWidgets.QFrame
             chosen = menu.exec_(pos)
         if chosen is a_refresh:
             self._field_version_check(fresh=True)
+        elif chosen is a_latest:
+            self.update_to_latest()
         elif chosen in actions:
             self.field.setText(self.workspace.relativize_path(actions[chosen].replace("\\", "/")))
             self._field_version_check(fresh=True)
@@ -2097,6 +2143,9 @@ class SortablePanel(CollapseMixin, SelectableMixin, CacheMixin, QtWidgets.QFrame
         versions = self._blend_all_versions(path)
         menu = QtWidgets.QMenu(self)
         menu.setStyleSheet("background-color: #252526; color: white; border: 1px solid #2bb5a8;")
+        a_latest = menu.addAction("Update to latest")
+        a_latest.setEnabled(bool(self.version_report(fresh=True)))
+        menu.addSeparator()
         if not versions:
             a = menu.addAction("No versions found (is the Blender File path valid?)")
             a.setEnabled(False)
@@ -2114,7 +2163,9 @@ class SortablePanel(CollapseMixin, SelectableMixin, CacheMixin, QtWidgets.QFrame
             chosen = menu.exec(pos)
         except AttributeError:
             chosen = menu.exec_(pos)
-        if chosen in actions:
+        if chosen is a_latest:
+            self.update_to_latest()
+        elif chosen in actions:
             self.blend_field.setText(self.workspace.relativize_path(actions[chosen].replace("\\", "/")))
             self._autofill_asset_name()
             self._check_blend_version()
@@ -2658,20 +2709,15 @@ class SortablePanel(CollapseMixin, SelectableMixin, CacheMixin, QtWidgets.QFrame
                     if success and _before is not None:
                         self.workspace.delete_ai_models_logic(_before)     # only what this import added
                 elif self.p_type == "JSON":
-                    success, error_msg = self.workspace.load_skin_cluster_logic(
-                        self.path(), self.mesh_field.text(),
-                        show_popup=self.naming_popup_enabled())
-                    # Stage 33: re-skin runs automatically after a
-                    # successful load, but ONLY if at least one Scale
-                    # Control is listed - an empty Scale Control(s) field
-                    # means "no re-skin at all", not "re-skin with no
-                    # scaling". It also only runs if the weights actually
-                    # loaded, since re-binding on top of a failed load would
-                    # just bake in whatever wrong state the mesh was left in.
                     meshes = [m.strip() for m in self.mesh_field.text().split(",") if m.strip()]
                     controls, scale = self.reskin_settings()
-                    if success and meshes and controls:
-                        success, error_msg = self.workspace.run_reskin_logic(meshes, controls, scale)
+                    _load = lambda: self.workspace.load_skin_cluster_logic(
+                        self.path(), self.mesh_field.text(), show_popup=self.naming_popup_enabled())
+                    if meshes and controls:
+                        # scale the control(s) -> unbind -> load skin -> restore the scale
+                        success, error_msg = self.workspace.run_scaled_skin_load(meshes, controls, scale, _load)
+                    else:
+                        success, error_msg = _load()
                 elif self.p_type == "TWEAKER":
                     success, error_msg = self._execute_tweaker()
                 elif self.p_type == "SHAPES":

@@ -105,7 +105,8 @@ def scan_project(root, cutoff=None):
         if not rel:
             continue
         mp, mt = "", 0.0
-        for sub in _MODEL_SUBS:
+        subs = _MODEL_SUBS if atype == "characters" else _MODEL_SUBS + (("publish", "workfile", "workfileModel_lod"),)
+        for sub in subs:
             p2, t2 = _latest(os.path.join(a, *sub), _MODEL_EXT, cutoff)
             if p2 and t2 >= mt:
                 mp, mt = p2, t2
@@ -136,6 +137,52 @@ def scan_project(root, cutoff=None):
         rows.append({"asset": rel, "type": atype, "model": mp, "model_t": mt, "cc": cp, "cc_t": ct, "cc_state": cc_state,
                      "rig": rp, "rig_t": rt, "state": state})
     return rows
+
+
+class _ClickLabel(QtWidgets.QLabel):
+    def __init__(self, text, cb):
+        QtWidgets.QLabel.__init__(self, text)
+        self._cb = cb
+        self.setCursor(QtCore.Qt.PointingHandCursor)
+
+    def mousePressEvent(self, e):
+        if e.button() == QtCore.Qt.LeftButton:
+            self._cb()
+            e.accept()
+        else:
+            e.ignore()
+
+
+class _ClickFrame(QtWidgets.QFrame):
+    def __init__(self, cb):
+        QtWidgets.QFrame.__init__(self)
+        self._cb = cb
+        self.setCursor(QtCore.Qt.PointingHandCursor)
+
+    def mousePressEvent(self, e):
+        if e.button() == QtCore.Qt.LeftButton:
+            self._cb()
+            e.accept()
+        else:
+            e.ignore()
+
+
+class _ClearFilter(QtCore.QObject):
+    """A left click on empty space (page background, or empty table area) clears the summary-box isolation."""
+    def __init__(self, parent, table, cb):
+        QtCore.QObject.__init__(self, parent)
+        self._table = table
+        self._cb = cb
+
+    def eventFilter(self, obj, ev):
+        try:
+            if ev.type() == QtCore.QEvent.MouseButtonPress and ev.button() == QtCore.Qt.LeftButton:
+                if obj is self._table.viewport() and self._table.indexAt(ev.pos()).isValid():
+                    return False
+                self._cb()
+        except Exception:
+            pass
+        return False
 
 
 class WorkspaceStatusMixin(object):
@@ -198,9 +245,55 @@ class WorkspaceStatusMixin(object):
         bar.addWidget(btn_refresh)
         lay.addLayout(bar)
 
-        self.status_counts = QtWidgets.QLabel("")
-        self.status_counts.setStyleSheet("color: #cccccc; font-size: 12px;")
-        lay.addWidget(self.status_counts)
+        self._status_sel = None
+        self._status_boxes = {}
+        cards = QtWidgets.QGridLayout()
+        cards.setHorizontalSpacing(8)
+        cards.setVerticalSpacing(6)
+        self._status_cards = {}
+        self._status_types = (("characters", "CHARACTERS", "#4db6ac"), ("props", "PROPS", "#ffb74d"), ("locations", "LOCATIONS", "#ba68c8"))
+        heads = (("total", "ASSETS"), ("model", "MODEL"), ("rig", "RIG"), ("ok", "UP TO DATE"),
+                 ("old", "RIG OLDER THAN MODEL"), ("missing", "MISSING MODEL / RIG"))
+        for r_i, (tkey, tname, tcol) in enumerate(self._status_types):
+            tl = _ClickLabel(tname, lambda t=tkey: self._status_pick(t, "total"))
+            tl.setFixedWidth(96)
+            tl.setAlignment(QtCore.Qt.AlignCenter)
+            tl.setStyleSheet("QLabel{color:%s;font-size:11px;font-weight:bold;background:#2b2b2b;border:1px solid %s;border-radius:4px;padding:6px;}"
+                             "QLabel:hover{background:#383838;}" % (tcol, tcol))
+            tl.setToolTip("Click: show only %s" % tname.lower())
+            cards.addWidget(tl, r_i, 0)
+            for c_i, (key, cap) in enumerate(heads):
+                kind = {"model": "model_done", "rig": "rig_done"}.get(key, key)
+                box = _ClickFrame(lambda t=tkey, k=kind: self._status_pick(t, k))
+                box.setObjectName("kb")
+                bl = QtWidgets.QVBoxLayout(box)
+                bl.setContentsMargins(12, 4, 12, 4)
+                bl.setSpacing(0)
+                c = QtWidgets.QLabel(cap)
+                c.setStyleSheet("color:#8a8a8a;font-size:10px;font-weight:bold;border:none;background:transparent;")
+                bl.addWidget(c)
+                if key in ("model", "rig"):
+                    hl = QtWidgets.QHBoxLayout()
+                    hl.setSpacing(10)
+                    for suffix in ("done", "left"):
+                        v = _ClickLabel("-", lambda t=tkey, k=key + "_" + suffix: self._status_pick(t, k))
+                        v.setTextFormat(QtCore.Qt.RichText)
+                        v.setStyleSheet("color:#dddddd;font-size:13px;border:none;background:transparent;")
+                        hl.addWidget(v)
+                        self._status_cards[(tkey, key + "_" + suffix)] = v
+                    bl.addLayout(hl)
+                else:
+                    v = QtWidgets.QLabel("-")
+                    v.setTextFormat(QtCore.Qt.RichText)
+                    v.setStyleSheet("color:#dddddd;font-size:13px;border:none;background:transparent;")
+                    bl.addWidget(v)
+                    self._status_cards[(tkey, key)] = v
+                box.setToolTip("Click: show only these assets in the list.  Click empty space: show all.")
+                self._status_boxes[(tkey, key)] = box
+                cards.addWidget(box, r_i, c_i + 1)
+        self._status_style_boxes()
+        cards.setColumnStretch(len(heads) + 1, 1)
+        lay.addLayout(cards)
 
         cols = ["Asset", "Type", "Model version", "Model saved", "CC version", "CC saved", "Rig version", "Rig saved", "Status"]
         self.status_table = QtWidgets.QTableWidget(0, len(cols))
@@ -416,6 +509,42 @@ class WorkspaceStatusMixin(object):
                     except Exception:
                         pass
 
+    def _status_style_boxes(self):
+        sel = getattr(self, "_status_sel", None)
+        hit = None
+        if sel:
+            hit = (sel[0], "model" if sel[1].startswith("model") else "rig" if sel[1].startswith("rig") else sel[1])
+        for k, box in self._status_boxes.items():
+            if k == hit:
+                box.setStyleSheet("QFrame#kb{background:#1f3b38;border:1px solid #2bb5a8;border-radius:4px;}")
+            else:
+                box.setStyleSheet("QFrame#kb{background:#2b2b2b;border:1px solid #444;border-radius:4px;}"
+                                  "QFrame#kb:hover{border:1px solid #888;background:#333;}")
+
+    def _status_pick(self, tkey, kind):
+        self._status_sel = (tkey, kind)
+        self._status_style_boxes()
+        self._status_render()
+
+    def _status_clear_sel(self):
+        if getattr(self, "_status_sel", None) is not None:
+            self._status_sel = None
+            self._status_style_boxes()
+            self._status_render()
+
+    def _status_match(self, r):
+        sel = getattr(self, "_status_sel", None)
+        if not sel:
+            return True
+        t, k = sel
+        if r["type"] != t:
+            return False
+        has_m = bool(r["model"] or r["cc"])
+        return {"total": True, "model_done": has_m, "model_left": not has_m,
+                "rig_done": bool(r["rig"]), "rig_left": not r["rig"],
+                "ok": r["state"] == "ok", "old": r["state"] == "old",
+                "missing": r["state"] in ("norig", "nomodel")}.get(k, True)
+
     def status_refresh(self):
         cat = self.status_project.currentData() or ""
         QtWidgets.QApplication.setOverrideCursor(QtCore.Qt.WaitCursor)
@@ -438,18 +567,33 @@ class WorkspaceStatusMixin(object):
         n_ok = sum(1 for r in rows if r["state"] == "ok")
         n_old = sum(1 for r in rows if r["state"] == "old")
         n_missing = sum(1 for r in rows if r["state"] in ("norig", "nomodel"))
-        self.status_counts.setText(
-            "Assets: %d    Models: %d    Rigs: %d    "
-            "<span style='color:%s'>Up to date: %d</span>    "
-            "<span style='color:%s'>Rig older than model: %d</span>    "
-            "<span style='color:%s'>Missing model / rig: %d</span>"
-            % (total, n_model, n_rig, _GREEN, n_ok, _RED, n_old, _GREY, n_missing))
-        self.status_counts.setTextFormat(QT.RichText)
+        def _c(val, col, tail=""):
+            return "<span style='color:%s;font-size:16px;font-weight:bold'>%d</span>%s" % (col, val, tail)
+        sub = "<span style='color:#8a8a8a'> %s</span>"
+        for tkey, _n, _c0 in self._status_types:
+            tr = [r for r in rows if r["type"] == tkey]
+            tt = len(tr)
+            tm = sum(1 for r in tr if r["model"] or r["cc"])
+            trg = sum(1 for r in tr if r["rig"])
+            cd = self._status_cards
+            cd[(tkey, "total")].setText(_c(tt, "#dddddd"))
+            cd[(tkey, "model_done")].setText(_c(tm, _GREEN, sub % "done"))
+            cd[(tkey, "model_left")].setText(_c(tt - tm, _RED, sub % "left"))
+            cd[(tkey, "rig_done")].setText(_c(trg, _GREEN, sub % "done"))
+            cd[(tkey, "rig_left")].setText(_c(tt - trg, _RED, sub % "left"))
+            cd[(tkey, "ok")].setText(_c(sum(1 for r in tr if r["state"] == "ok"), _GREEN))
+            cd[(tkey, "old")].setText(_c(sum(1 for r in tr if r["state"] == "old"), _RED))
+            cd[(tkey, "missing")].setText(_c(sum(1 for r in tr if r["state"] in ("norig", "nomodel")), _GREY))
+        if not getattr(self, "_status_clr", None):
+            self._status_clr = _ClearFilter(self, self.status_table, self._status_clear_sel)
+            self.installEventFilter(self._status_clr)
+            self.status_table.viewport().installEventFilter(self._status_clr)
 
         flt = self.status_search.text().strip().lower()
         only_old = self.status_only_old.isChecked()
         shown = [r for r in rows if (not flt or flt in (r["asset"] + " " + r["type"]).lower())
                  and (not only_old or r["state"] in ("old", "norig"))]
+        shown = [r for r in shown if self._status_match(r)]
         self._status_shown = shown
         t = self.status_table
         t.setSortingEnabled(False)

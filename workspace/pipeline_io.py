@@ -188,9 +188,14 @@ class WorkspacePipelineIoMixin(object):
         # Open the load dialog at the PUBLISH PATH panel's directory so the user
         # lands where their published pipeline JSONs live, instead of a default.
         kwargs = {'fm': 1, 'ff': "JSON (*.json)", 'caption': "Load Pipeline JSON"}
-        start_dir = (self.get_current_publish_dir() or "").replace("\\", "/")
-        if start_dir and os.path.isfile(start_dir):
-            start_dir = os.path.dirname(start_dir)
+        from ..utils.paths import DEFAULT_RIGS_ROOT
+        if os.path.isdir(DEFAULT_RIGS_ROOT):
+            # always open at the shared rigs folder when it is reachable
+            start_dir = DEFAULT_RIGS_ROOT.replace("\\", "/")
+        else:
+            start_dir = (self.get_current_publish_dir() or "").replace("\\", "/")
+            if start_dir and os.path.isfile(start_dir):
+                start_dir = os.path.dirname(start_dir)
         # A PUBLISH path that does not exist on this machine (a default, or a
         # pipeline from someone else's drive) must NOT decide where the
         # browser opens - fall back to the Rig Root, then the rigs share.

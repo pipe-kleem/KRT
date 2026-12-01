@@ -161,24 +161,49 @@ class ReferenceToolkitUI(object):
                     return None
         return None
 
-    def _ensure_referenced(self, path):
+    @staticmethod
+    def _group_name(role, path):
+        import re
+        stem = os.path.splitext(os.path.basename(path))[0]          # contains the version, e.g. ..._v003
+        return role + "_" + re.sub(r"[^A-Za-z0-9_]", "_", stem)    # old_<name>_v003 / new_<name>_v004
+
+    def _group_reference(self, ns, role, path):
+        """Put everything the reference brought into the scene under ONE top group named old_<file> / new_<file>
+        (the file name carries the version). Safe to call twice: already-grouped nodes are left alone."""
+        try:
+            roots = cmds.ls(ns + ":*", assemblies=True, long=True) or []
+            if not roots:
+                return
+            name = self._group_name(role, path)
+            grp = "|" + name if cmds.objExists("|" + name) else cmds.group(empty=True, name=name, world=True)
+            for r in roots:
+                try:
+                    cmds.parent(r, grp)
+                except Exception as e:
+                    cmds.warning("[KRT] Could not put '{}' under {}: {}".format(r, grp, e))
+        except Exception as e:
+            cmds.warning("[KRT] Could not create the {} group: {}".format(role, e))
+
+    def _ensure_referenced(self, path, role=""):
         if not path or not os.path.isfile(path):
             return None
         ns = self._ns_for_file(path)
-        if ns:
-            return ns
-        ns = self._safe_ns(os.path.splitext(os.path.basename(path))[0])
-        try:
-            self._reference(path, ns)
-        except Exception as e:
-            cmds.warning(f"❌ Could not reference {path}: {e}")
-            return None
+        if not ns:
+            ns = self._safe_ns(os.path.splitext(os.path.basename(path))[0])
+            try:
+                self._reference(path, ns)
+            except Exception as e:
+                cmds.warning(f"Could not reference {path}: {e}")
+                return None
+        if role:
+            self._group_reference(ns, role, path)
         return ns
 
     def load_old_new(self, old_path, new_path):
-        """Reference the old and new ABC (if not already) and select them in the dropdowns."""
-        ns_old = self._ensure_referenced(old_path)
-        ns_new = self._ensure_referenced(new_path)
+        """Reference the old and new ABC (if not already), group each under old_<file> / new_<file>,
+        and select them in the dropdowns."""
+        ns_old = self._ensure_referenced(old_path, "old")
+        ns_new = self._ensure_referenced(new_path, "new")
         self.populate_references()
         if ns_old:
             cmds.optionMenu(self.opt_old, edit=True, value=ns_old)

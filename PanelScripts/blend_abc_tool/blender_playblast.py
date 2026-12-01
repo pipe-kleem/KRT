@@ -113,15 +113,55 @@ def wrinkle_channels(node):
 # ---------------------------------------------------------------------------
 def _eye_frame(opts):
     dg = bpy.context.evaluated_depsgraph_get()
+    body = [o for o in _face_objects() if _match(o, "*_cc_*_body*")]
+    bpts = []
+    for o in body:
+        oe = o.evaluated_get(dg)
+        bpts += [oe.matrix_world @ Vector(c) for c in oe.bound_box]
+    bmn = bmx = None
+    if bpts:
+        bmn = Vector((min(p[i] for p in bpts) for i in range(3)))
+        bmx = Vector((max(p[i] for p in bpts) for i in range(3)))
+
+    def _inside(c):
+        if bmn is None:
+            return True
+        h = max(bmx.z - bmn.z, 1e-6)
+        return all(bmn[i] - 0.05 * h <= c[i] <= bmx[i] + 0.05 * h for i in range(3))
+
     pts = []
     for o in _eye_objects():
         oe = o.evaluated_get(dg)
-        pts += [oe.matrix_world @ Vector(c) for c in oe.bound_box]
+        opts_ = [oe.matrix_world @ Vector(c) for c in oe.bound_box]
+        mid = sum(opts_, Vector()) / len(opts_)
+        if _inside(mid):
+            pts += opts_
+        else:
+            print("[playblast] eye mesh %s is outside the body (different scale?) - ignored for framing" % o.name)
     if not pts:
-        raise RuntimeError("No *_eye_* meshes found to frame the face.")
+        raise RuntimeError("No usable *_eye_* meshes found to frame the face.")
     mn = Vector((min(p[i] for p in pts) for i in range(3)))
     mx = Vector((max(p[i] for p in pts) for i in range(3)))
-    return (mn + mx) * 0.5, (mx - mn)
+    center, size = (mn + mx) * 0.5, (mx - mn)
+
+    # Safety net: the eyes must sit inside the body's bounding box. In some files the eye mesh has a
+    # different effective scale than the body (e.g. delta scale) and lands ~100x away from the face -
+    # the camera then looks at nothing and every wrinkle channel reads "no visible change".
+    body = [o for o in _face_objects() if _match(o, "*_cc_*_body*")]
+    bpts = []
+    for o in body:
+        oe = o.evaluated_get(dg)
+        bpts += [oe.matrix_world @ Vector(c) for c in oe.bound_box]
+    if bpts:
+        bmn = Vector((min(p[i] for p in bpts) for i in range(3)))
+        bmx = Vector((max(p[i] for p in bpts) for i in range(3)))
+        h = max(bmx.z - bmn.z, 1e-6)
+        if not all(bmn[i] - 0.05 * h <= center[i] <= bmx[i] + 0.05 * h for i in range(3)):
+            print("[playblast] WARNING eye meshes are outside the body (different scale?) - framing the head "
+                  "from the body size instead (eyes at %s, body %s..%s)" % (tuple(center), tuple(bmn), tuple(bmx)))
+            center = Vector(((bmn.x + bmx.x) / 2.0, (bmn.y + bmx.y) / 2.0, bmn.z + 0.936 * h))
+            size = Vector((0.05 * h, 0.03 * h, 0.03 * h))
+    return center, size
 
 
 def _aim(obj, direction):

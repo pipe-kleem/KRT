@@ -239,6 +239,7 @@ class BuildProgressDialog(QtWidgets.QDialog):
         )
         self.is_cancelled = False
         self.start_time = time.time()
+        self._allow_close = False
 
         self.setStyleSheet("""
             QDialog { background-color: #252526; border: 2px solid #2bb5a8; border-radius: 5px; }
@@ -260,16 +261,59 @@ class BuildProgressDialog(QtWidgets.QDialog):
         self.progress_bar.setValue(0)
         layout.addWidget(self.progress_bar)
 
-        self.btn_stop = QtWidgets.QPushButton("STOP BUILD")
+        self.btn_stop = QtWidgets.QPushButton("STOP BUILD  (or press ESC)")
         self.btn_stop.setStyleSheet(
             "background-color: #f44336; color: white; font-weight: bold; padding: 5px; border-radius: 3px;"
         )
         self.btn_stop.clicked.connect(self.cancel_build)
         layout.addWidget(self.btn_stop)
 
+        self.lbl_hint = QtWidgets.QLabel("Press ESC to stop the build")
+        self.lbl_hint.setAlignment(QtCore.Qt.AlignCenter)
+        self.lbl_hint.setStyleSheet("color: #9aa0a6; font-weight: normal; font-size: 11px;")
+        layout.addWidget(self.lbl_hint)
+        self.setFixedSize(350, 165)
+
         self.timer = QtCore.QTimer(self)
         self.timer.timeout.connect(self.update_time)
         self.timer.start(100)
+        # ESC stops the build even when Maya has the focus. A QShortcut is used (not an application-wide
+        # event filter, which would run Python code for EVERY Qt event and slow the UI down).
+        self._esc_shortcut = None
+        try:
+            QShortcut = getattr(QtWidgets, "QShortcut", None) or QtGui.QShortcut
+            self._esc_shortcut = QShortcut(QtGui.QKeySequence("Esc"), self)
+            self._esc_shortcut.setContext(QtCore.Qt.ApplicationShortcut)
+            self._esc_shortcut.activated.connect(self._on_esc)
+        except Exception:
+            self._esc_shortcut = None
+
+    def _on_esc(self):
+        # ignore ESC that belongs to another popup (e.g. a message box shown during the build)
+        modal = QtWidgets.QApplication.activeModalWidget()
+        if modal is not None and modal is not self:
+            return
+        if self.isVisible() and not self.is_cancelled:
+            self.cancel_build()
+
+    def keyPressEvent(self, event):
+        if event.key() == QtCore.Qt.Key_Escape:
+            if not self.is_cancelled:
+                self.cancel_build()
+            event.accept()
+            return
+        super(BuildProgressDialog, self).keyPressEvent(event)
+
+    def reject(self):          # the window's X (or ESC inside it) must stop the build, not just hide the window
+        if self._allow_close:
+            super(BuildProgressDialog, self).reject()
+        elif not self.is_cancelled:
+            self.cancel_build()
+
+    def close(self):           # called by the build code when it is finished: really close the window
+        self._allow_close = True
+        self.timer.stop()
+        return super(BuildProgressDialog, self).close()
 
     def update_time(self):
         if not self.is_cancelled:
@@ -284,6 +328,7 @@ class BuildProgressDialog(QtWidgets.QDialog):
         self.lbl_status.setStyleSheet("color: #f44336; font-weight: bold;")
         self.btn_stop.setEnabled(False)
         self.btn_stop.setText("CANCELLING...")
+        self.lbl_hint.setText("Stopping at the end of the current step - a long step may take a moment")
 
 
 # ══════════════════════════════════════════════════════════════════════

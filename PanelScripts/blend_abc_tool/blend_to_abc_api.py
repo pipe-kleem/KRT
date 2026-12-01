@@ -31,6 +31,35 @@ DEFAULT_FINALISE = {"units": True, "modifiers": True, "collections": True, "obje
                     "materials": True, "purge_mats": True, "purge_all": True}
 
 
+def _explain_empty_playblast(pb_dir):
+    """The playblast ran but no wrinkle channel changed the picture (so there is nothing to review).
+    Say so clearly (log + popup) instead of silently importing."""
+    try:
+        import json
+        with open(os.path.join(pb_dir, "manifest.json")) as f:
+            data = json.load(f)
+        if data.get("channels"):
+            return
+        skipped, missing = data.get("skipped") or [], data.get("missing_textures") or []
+        lines = ["Wrinkle check: none of the wrinkle channels changed the face, so there is nothing to review "
+                 "(the ABC is imported without the wrinkle window)."]
+        if missing:
+            lines.append("Missing wrinkle textures (%d): %s" % (len(missing), ", ".join(missing[:8]) + (" ..." if len(missing) > 8 else "")))
+        if skipped:
+            lines.append("Channels with no visible change (%d): %s" % (len(skipped), ", ".join(skipped[:8]) + (" ..." if len(skipped) > 8 else "")))
+        lines.append("Usual causes: wrinkle textures/masks not found or not linked on the head material, or the "
+                     "wrinkle shader found is not the one on the visible face.")
+        for ln in lines:
+            maya_side.log(ln)
+        try:
+            from PySide6 import QtWidgets
+        except Exception:
+            from PySide2 import QtWidgets
+        QtWidgets.QMessageBox.information(None, "Wrinkle check", "\n\n".join(lines))
+    except Exception:
+        pass
+
+
 def _show_hidden_info(hidden):
     """Information popup (before the wrinkle window / import): meshes hidden in Blender were not exported.
     Continues when the artist presses OK."""
@@ -119,6 +148,7 @@ def blend_to_abc(blend_path, output_dir, blender_exe="", abc_name="",
 
     nodes = []
     if pb_dir:
+        _explain_empty_playblast(pb_dir)
         try:
             import maya_playblast_viewer
             maya_playblast_viewer.show(

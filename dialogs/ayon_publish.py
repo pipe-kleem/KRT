@@ -268,6 +268,13 @@ class AyonPublishDialog(QtWidgets.QDialog):
         self.chk_ignore_rigutils.stateChanged.connect(self.refresh_package_files)
         prod_form.addRow(self.chk_ignore_rigutils)
 
+        self.chk_auto_shot = QtWidgets.QCheckBox("Auto screenshot of the rig  (thumbnail + review file on the rig / work folder versions)")
+        self.chk_auto_shot.setChecked(True)
+        self.chk_auto_shot.setToolTip(
+            "Takes a front-view viewport screenshot (shaded, textured, controls visible) of the *_a_geo meshes after the "
+            "rebuild, and uploads it as the thumbnail and as the review file of the published rig and work-folder versions.")
+        prod_form.addRow(self.chk_auto_shot)
+
         root.addWidget(grp_prod)
 
         # ── Section 3: Work folder preview ────────────────────────────
@@ -296,7 +303,20 @@ class AyonPublishDialog(QtWidgets.QDialog):
 
         # ── Section 4: Comment ────────────────────────────────────────
         root.addWidget(QtWidgets.QLabel("Publish Comment:"))
+        # Fixed part (cannot be edited): the model / CC versions taken from the Blender and CC Import panels.
+        self.edit_comment_versions = QtWidgets.QLineEdit()
+        self.edit_comment_versions.setReadOnly(True)
+        self.edit_comment_versions.setStyleSheet("QLineEdit { background: #262626; color: #9ad0c8; border: 1px solid #3a3a3a; padding: 4px; }")
+        self.edit_comment_versions.setToolTip("Added automatically to the comment (from the Blender panel's .blend and the CC Import panel's CC Version). "
+                                              "Write anything extra below.")
+        try:
+            _mv, _cv = self.workspace.model_versions_from_panels()
+            self.edit_comment_versions.setText(self.workspace.model_versions_comment(_mv, _cv))
+        except Exception:
+            pass
+        root.addWidget(self.edit_comment_versions)
         self.edit_comment = QtWidgets.QTextEdit()
+        self.edit_comment.setPlaceholderText("Add your own comment here (optional) - the versions above are always included")
         self.edit_comment.setFixedHeight(55)
         root.addWidget(self.edit_comment)
 
@@ -620,7 +640,13 @@ class AyonPublishDialog(QtWidgets.QDialog):
         task_name    = self.cmb_task.currentText()
         prod_rig     = self.cmb_prod_rig.currentText().strip() or self.DEFAULT_RIG_PRODUCT
         prod_work    = self.cmb_prod_work.currentText().strip() or self.DEFAULT_WORK_PRODUCT
-        comment      = self.edit_comment.toPlainText().strip()
+        user_comment = self.edit_comment.toPlainText().strip()
+        try:
+            model_v, cc_v = self.workspace.model_versions_from_panels()
+        except Exception:
+            model_v, cc_v = "", ""
+        fixed = self.workspace.model_versions_comment(model_v, cc_v)
+        comment      = (fixed + ((" - " + user_comment) if user_comment else "")) if fixed else user_comment
 
         print(f"[AYON PUBLISH] Project : {project_name}")
         print(f"[AYON PUBLISH] Folder  : {folder_path}  (id={folder_id})")
@@ -729,6 +755,26 @@ class AyonPublishDialog(QtWidgets.QDialog):
                     return
 
         # ── Step 4: Save the built Maya scene locally ──────────────────
+        # Automatic viewport screenshot (after the rebuild, before the scene is saved)
+        shot_path = ""
+        if (do_rig or do_work) and getattr(self, "chk_auto_shot", None) is not None and self.chk_auto_shot.isChecked():
+            try:
+                from ..utils import rig_screenshot
+                self._set_status("Taking the rig screenshot ...")
+                QtWidgets.QApplication.processEvents()
+                shot_path = rig_screenshot.take(
+                    os.path.join(staging_dir, "%s_screenshot.png" % self.rig_name).replace("\\", "/"))
+            except Exception:
+                traceback.print_exc()
+
+        # Write model_version / cc_model_version on the *_geo meshes BEFORE the scene is saved (versions come from
+        # the Blender panel's .blend and the CC Import panel's CC Version).
+        if do_rig:
+            try:
+                self.workspace.set_model_versions_logic(model_v, cc_v)
+            except Exception:
+                traceback.print_exc()
+
         ma_path = ""
         if do_rig:
             ma_name = f"{self.rig_name}_built.ma"
@@ -793,6 +839,7 @@ class AyonPublishDialog(QtWidgets.QDialog):
             "comment":       comment,
             "variant":       variant,
             "server_root":   server_root,
+            "screenshot":    shot_path,
         }
 
         results = {}
@@ -840,6 +887,11 @@ class AyonPublishDialog(QtWidgets.QDialog):
             cmds.warning(msg.replace("\n", " | "))
             self._set_status("✅ Publish complete!", color="#00c49a")
             self.accept()
+            try:
+                from ..utils import celebrate
+                celebrate.celebrate()
+            except Exception:
+                pass
         else:
             err = f"[AYON PUBLISH] Failed: {', '.join(failed)}. Check Script Editor."
             print(err)
@@ -882,6 +934,35 @@ class AyonPublishDialog(QtWidgets.QDialog):
     # ══════════════════════════════════════════════════════════════════
     # Product 1 — rigMain
     # ══════════════════════════════════════════════════════════════════
+    def _attach_shot(self, ctx, ver_id, prod_name, ver_num):
+        """Upload the auto screenshot as the version's thumbnail and as its review file. Never fails the publish."""
+        shot = ctx.get("screenshot") or ""
+        if not shot or not os.path.isfile(shot):
+            return
+        project_name = ctx["project_name"]
+        try:
+            if hasattr(ayon_api, "create_thumbnail") and hasattr(ayon_api, "update_version"):
+                thumb_id = ayon_api.create_thumbnail(project_name, shot)
+                ayon_api.update_version(project_name, ver_id, thumbnail_id=thumb_id)
+                print(f"  [shot] thumbnail set on {prod_name} v{ver_num:03d}")
+            else:
+                cmds.warning("[AYON PUBLISH] This ayon_api has no create_thumbnail / update_version - thumbnail skipped.")
+        except Exception:
+            traceback.print_exc()
+            cmds.warning("[AYON PUBLISH] Thumbnail upload failed (the publish itself is fine).")
+        try:
+            if hasattr(ayon_api, "upload_reviewable"):
+                ayon_api.upload_reviewable(
+                    project_name, ver_id, shot,
+                    label=f"{prod_name} v{ver_num:03d}",
+                    content_type="image/png",
+                    filename=os.path.basename(shot),
+                )
+                print(f"  [shot] review file uploaded on {prod_name} v{ver_num:03d}")
+        except Exception:
+            traceback.print_exc()
+            cmds.warning("[AYON PUBLISH] Review file upload failed (the publish itself is fine).")
+
     def _publish_rig(self, ctx, prod_name, ma_path):
         """Publish the built .ma as a single-file 'rig' product.
         Returns the version number, or None on failure."""
@@ -908,6 +989,7 @@ class AyonPublishDialog(QtWidgets.QDialog):
             self._patch_version_attribs(
                 project_name, ver_id, self.DEFAULT_RIG_TYPE, ctx["comment"], ma_path
             )
+            self._attach_shot(ctx, ver_id, prod_name, ver_num)
             self._attach_representation(
                 ctx, ver_id, self.RIG_REPRE_NAME, [dest], prod_name,
                 self.DEFAULT_RIG_TYPE, ver_num
@@ -972,6 +1054,7 @@ class AyonPublishDialog(QtWidgets.QDialog):
             self._patch_version_attribs(
                 project_name, ver_id, self.DEFAULT_WORK_TYPE, ctx["comment"], folder_root
             )
+            self._attach_shot(ctx, ver_id, prod_name, ver_num)
             # One representation for the whole folder; the re-pathed JSON is
             # the primary file, every collected file rides along with it.
             self._attach_representation(

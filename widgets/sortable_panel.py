@@ -495,6 +495,11 @@ class SortablePanel(CollapseMixin, SelectableMixin, CacheMixin, QtWidgets.QFrame
                 "previous ABC found next to it already loaded - not part of the build.")
             self.btn_compare_abc.clicked.connect(self._compare_old_new_abc)
             blend_run_row.addWidget(self.btn_compare_abc)
+            self.btn_model_qc = QtWidgets.QPushButton("Model QC")
+            self.btn_model_qc.setStyleSheet("background-color: #a5703b; color: white; font-weight: bold; padding: 4px 10px;")
+            self.btn_model_qc.setToolTip("Opens the model QC checklist - check it before starting work on the rig.")
+            self.btn_model_qc.clicked.connect(lambda: __import__("importlib").import_module(__package__ + ".model_qc").show_model_qc(self))
+            blend_run_row.addWidget(self.btn_model_qc)
             blend_run_row.addStretch()
             main_layout.addLayout(blend_run_row)
 
@@ -2760,13 +2765,16 @@ class SortablePanel(CollapseMixin, SelectableMixin, CacheMixin, QtWidgets.QFrame
                         self._check_blend_version()
                     path = self.path().strip()
                     if path:
+                        # remember what is already in the scene: only the meshes this import adds get organized
+                        _before_meshes = set(cmds.ls(type="mesh", long=True) or [])
                         success, error_msg = self.workspace.import_3d_logic(path)
                         if not success:
                             pass  # don't attempt to organize on a failed import
                         else:
                             success, error_msg = self.workspace.organize_lod_logic(
                                 self.asset_name_field.text(),
-                                delete_ai_lod=self.chk_delete_ai.isChecked())
+                                delete_ai_lod=self.chk_delete_ai.isChecked(),
+                                exclude_meshes=_before_meshes)
                     else:
                         success, error_msg = self.workspace.organize_lod_logic(
                             self.asset_name_field.text(),

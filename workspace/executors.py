@@ -217,7 +217,7 @@ class WorkspaceExecutorsMixin(object):
             cmds.warning("[KRT] AI model delete skipped: {}".format(e))
             return 0
 
-    def organize_lod_logic(self, asset_name, delete_ai_lod=True):
+    def organize_lod_logic(self, asset_name, delete_ai_lod=True, exclude_meshes=None):
         """Organize every mesh currently in the scene into
         <asset_name>/<asset_name>_geo/<asset_name>_lod_<N> groups, folding
         any *_ai_lod naming into its own group (or deleting it outright if
@@ -228,10 +228,11 @@ class WorkspaceExecutorsMixin(object):
         rest of the pass.
 
         Meant to run right after an Import 3D Model step on the same
-        panel (the Import 3D + LOD Organize panel) - it works over
-        whatever meshes are CURRENTLY in the scene, not just the ones a
-        specific import just added, matching the original script's own
-        behavior.
+        panel (the Import 3D + LOD Organize panel). `exclude_meshes` (a set
+        of long mesh-shape names that were already in the scene BEFORE the
+        import) makes it organize ONLY the meshes the import just added -
+        meshes that were already there are left exactly where they are.
+        With exclude_meshes=None it works over every mesh in the scene.
         """
         asset_name = (asset_name or "").strip()
         if not asset_name:
@@ -239,16 +240,30 @@ class WorkspaceExecutorsMixin(object):
 
         try:
             # Part 1: Gather and ensure top-level groups
-            meshes = cmds.ls(type="mesh")
+            meshes = cmds.ls(type="mesh", long=True) or []
+            if exclude_meshes is not None:
+                meshes = [m for m in meshes if m not in exclude_meshes]
             if not meshes:
-                return False, "No polygon objects found in the scene."
+                return False, ("No NEW polygon objects found - the import added no meshes." if exclude_meshes is not None
+                               else "No polygon objects found in the scene.")
 
             transforms = list(set(cmds.listRelatives(meshes, p=True, f=True) or []))
             to_group = [t for t in transforms if t.split("|")[-1] != asset_name and "|{}|".format(asset_name) not in t]
 
+            if exclude_meshes is not None and cmds.objExists(asset_name):
+                # an asset group is already in the scene - never reuse it, build a separate "_copy" hierarchy
+                base, n, new_name = asset_name, 1, asset_name + "_copy"
+                while cmds.objExists(new_name) or cmds.objExists(new_name + "_geo"):
+                    n += 1
+                    new_name = "{}_copy{}".format(base, n)
+                cmds.warning("[KRT] '{}' already exists in the scene - importing into '{}'.".format(base, new_name))
+                asset_name = new_name
             top_grp = cmds.ls(asset_name, long=True)[0] if cmds.objExists(asset_name) else cmds.group(em=True, n=asset_name)
+            moved_short = set()
             for obj in to_group:
-                try: cmds.parent(obj, top_grp)
+                try:
+                    res = cmds.parent(obj, top_grp) or []
+                    moved_short.update(x.split("|")[-1] for x in res)
                 except Exception: pass
 
             geo_grp_name = "{}_geo".format(asset_name)
@@ -263,6 +278,8 @@ class WorkspaceExecutorsMixin(object):
                 short_name = mesh.split("|")[-1]
                 if short_name == geo_grp_name or not cmds.objExists(mesh):
                     continue
+                if exclude_meshes is not None and short_name not in moved_short:
+                    continue        # was already in the scene before the import - leave it alone
 
                 # Handle AI LOD deletion
                 if re.search(r"ai_lod", short_name, re.I) and delete_ai_lod:
@@ -295,6 +312,64 @@ class WorkspaceExecutorsMixin(object):
             return True, ""
         except Exception as e:
             return False, "LOD organize failed: {}".format(e)
+
+    def model_versions_from_panels(self):
+        """-> (model_version, cc_model_version) read from the Rig Builder panels:
+        model = version in the Blender panel's .blend file name (..._v12.blend -> "v12"),
+        cc    = the CC Import panel's CC Version field ("v004"). Empty string when that panel is missing."""
+        model_v, cc_v = "", ""
+        for panel in self._iter_all_panels():
+            pt = getattr(panel, "p_type", "")
+            if pt == "CC_IMPORT" and not cc_v and hasattr(panel, "cc_version_field"):
+                cc_v = panel.cc_version_field.text().strip()
+            elif pt in ("IMPORT_BLEND", "IMPORT_LOD") and not model_v and hasattr(panel, "blend_field"):
+                stem = os.path.splitext(os.path.basename(panel.blend_field.text().strip()))[0]
+                hits = re.findall(r"(?:^|_)(v\d+)", stem, re.I)
+                if hits:
+                    model_v = hits[-1].lower()
+        return model_v, cc_v
+
+    def set_model_versions_logic(self, model_version="", cc_model_version=""):
+        """Adds / updates string attributes 'model_version' and 'cc_model_version' on every mesh transform inside
+        any '*_geo' group (empty values are skipped). Returns the number of mesh transforms updated."""
+        attrs = [("model_version", "Model Version", str(model_version or "")),
+                 ("cc_model_version", "CC Model Version", str(cc_model_version or ""))]
+        attrs = [a for a in attrs if a[2]]
+        if not attrs:
+            cmds.warning("[KRT] Model versions: no Blender / CC version found in the panels - nothing written.")
+            return 0
+        geo_groups = cmds.ls("*_geo", type="transform", long=True) or []
+        if not geo_groups:
+            cmds.warning("[KRT] Model versions: no groups matching '*_geo' in the scene.")
+            return 0
+        shapes = cmds.listRelatives(geo_groups, allDescendents=True, type="mesh", fullPath=True) or []
+        if not shapes:
+            cmds.warning("[KRT] Model versions: no meshes inside the '*_geo' groups.")
+            return 0
+        nodes = list(set(cmds.listRelatives(shapes, parent=True, fullPath=True) or []))
+        for node in nodes:
+            for long_name, nice_name, value in attrs:
+                try:
+                    if not cmds.attributeQuery(long_name, node=node, exists=True):
+                        cmds.addAttr(node, longName=long_name, niceName=nice_name, dataType="string")
+                    plug = "{}.{}".format(node, long_name)
+                    if cmds.getAttr(plug, lock=True):
+                        cmds.setAttr(plug, lock=False)
+                    cmds.setAttr(plug, value, type="string")
+                except Exception as e:
+                    cmds.warning("[KRT] Model versions: could not set {} on {}: {}".format(long_name, node, e))
+        cmds.warning("[KRT] Model versions written on {} mesh(es): model={} cc={}".format(
+            len(nodes), model_version or "-", cc_model_version or "-"))
+        return len(nodes)
+
+    @staticmethod
+    def model_versions_comment(model_version, cc_model_version):
+        parts = []
+        if model_version:
+            parts.append("Model " + model_version)
+        if cc_model_version:
+            parts.append("CC " + cc_model_version)
+        return " | ".join(parts)
 
     def delete_by_name_logic(self, names_text):
         """Delete every named object - the Delete panel's Run. Comma-
@@ -684,9 +759,20 @@ class WorkspaceExecutorsMixin(object):
         """SkinCluster panel with Scale Control(s) filled in. Order:
         1) scale every listed control to scale_value, 2) unbind the meshes' existing skinClusters,
         3) load the skin (loader() -> (success, msg)), 4) put every control back to its original scale
-        (always, even if the load fails). Returns whatever loader returns, or (False, msg) on a setup error."""
-        from ..utils.skin import find_mesh_skincluster, _bind_poses_for_joints
-        meshes = [m.strip() for m in (meshes or []) if m and m.strip()]
+        (always, even if the load fails). Returns whatever loader returns, or (False, msg) on a setup error.
+        Every step prints a "[KRT skin-scale]" line in the Script Editor."""
+        from ..utils.skin import _bind_poses_for_joints
+
+        def log(msg):
+            print("[KRT skin-scale] " + msg)
+
+        # expand names / wildcards (e.g. geo_*_cc_base_body_lod_0) to the transforms that exist
+        nodes = []
+        for m in [m.strip() for m in (meshes or []) if m and m.strip()]:
+            found = cmds.ls(m, long=True, transforms=True) or cmds.ls(m, long=True) or []
+            if not found:
+                log("mesh '{}' not found in the scene - skipped".format(m))
+            nodes.extend(n for n in found if n not in nodes)
         controls = [c.strip() for c in (controls or []) if c and c.strip()]
         originals = {}
         for control in controls:
@@ -696,45 +782,49 @@ class WorkspaceExecutorsMixin(object):
                 originals[control] = cmds.getAttr(control + ".scale")[0]
             except Exception:
                 return False, "Could not read the current scale of '{}'.".format(control)
+        scale_value = float(scale_value)
         scaled = []
+        result = (False, "Skin load did not run.")
         try:
-            if float(scale_value) != 1.0:
-                for control in controls:
-                    try:
-                        cmds.setAttr(control + ".scale", scale_value, scale_value, scale_value)
-                        scaled.append(control)
-                    except Exception as e:
-                        return False, ("Could not scale '{}' to {} (is it locked or connected?): {}"
-                                       .format(control, scale_value, e))
-            # unbind whatever skin the meshes carry now, so the load binds fresh at the scaled pose
-            for obj in meshes:
-                if not cmds.objExists(obj):
-                    continue
+            for control in controls:
                 try:
-                    sc = find_mesh_skincluster(obj)
-                    if not sc:
-                        continue
-                    joints = cmds.skinCluster(sc, query=True, influence=True) or []
-                    shapes = cmds.ls(obj, dag=True, shapes=True, noIntermediate=True) or []
-                    if shapes:
-                        cmds.skinCluster(shapes[0], edit=True, unbind=True)
-                    for pose in _bind_poses_for_joints(joints):
-                        try:
-                            cmds.delete(pose)
-                        except Exception:
-                            pass
+                    cmds.setAttr(control + ".scale", scale_value, scale_value, scale_value, type="double3")
+                    scaled.append(control)
+                    got = cmds.getAttr(control + ".scale")[0]
+                    log("{} scale set to {} (reads back {})".format(control, scale_value, tuple(round(x, 4) for x in got)))
+                    if abs(got[0] - scale_value) > 1e-6:
+                        cmds.warning("[KRT] '{}' did not accept scale {} - is it locked or driven by a connection?".format(control, scale_value))
                 except Exception as e:
-                    cmds.warning("[KRT] Could not unbind '{}': {}".format(obj, e))
+                    return False, ("Could not scale '{}' to {} (is it locked or connected?): {}"
+                                   .format(control, scale_value, e))
+            # unbind whatever skin the meshes carry now (same call as skinCluster(mesh, e=True, ub=True))
+            for obj in nodes:
+                joints = []
+                try:
+                    for sc in (cmds.ls(cmds.listHistory(obj, pruneDagObjects=True) or [], type="skinCluster") or []):
+                        joints += cmds.skinCluster(sc, query=True, influence=True) or []
+                except Exception:
+                    pass
+                try:
+                    cmds.skinCluster(obj, edit=True, unbind=True)
+                    log("unbound '{}'".format(obj.split("|")[-1]))
+                except Exception:
+                    log("'{}' had no skinCluster to unbind".format(obj.split("|")[-1]))
+                for pose in _bind_poses_for_joints(joints):
+                    try:
+                        cmds.delete(pose)
+                    except Exception:
+                        pass
             result = loader()
+            log("skin load finished: {}".format("OK" if (result and result[0]) else "FAILED"))
         finally:
             for control in scaled:
                 try:
-                    cmds.setAttr(control + ".scale", *originals[control])
+                    cmds.setAttr(control + ".scale", *originals[control], type="double3")
+                    log("{} scale restored to {}".format(control, tuple(round(x, 4) for x in originals[control])))
                 except Exception:
                     cmds.warning("[KRT] '{}' could not be scaled back to {} - check it by hand."
                                  .format(control, tuple(originals[control])))
-        if controls:
-            cmds.warning("[KRT] Skin loaded with {} scaled to {}, then restored.".format(", ".join(controls), scale_value))
         return result
 
     def run_reskin_logic(self, meshes, controls=None, scale_value=1.0):

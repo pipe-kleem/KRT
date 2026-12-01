@@ -6,6 +6,25 @@ Keep it newest-first. The newest entry should match __version__ in __init__.py.
 """
 
 ENTRIES = [
+    {"version": "46.52", "date": "2026-11-30 12:00", "changes": [
+        "Wrinkle check: the face camera is framed from the body size when the eye meshes sit at a different scale (a file whose CC eye was 100x off rendered an empty frame and skipped every wrinkle). ESC in the build window no longer reacts to ESC pressed in another popup and no longer uses an application-wide filter.",
+        "Blend -> ABC: meshes hidden through a hidden collection or hidden parent are no longer exported (only the eye/monitor icon was honoured before). If no wrinkle channel changes the face, a popup now says why (missing textures / no visible change) instead of silently skipping the wrinkle window.",
+        "Build progress window: press ESC to stop the build (works even when Maya has the focus); the window now says so, and shows that a long step may take a moment to stop.",
+        "Top bar: removed the duplicate folder button; the remaining Load JSON Pipeline button always opens P:/rigging_team/Rigging_local_share/all_Rigs when that folder is available.",
+        "Import 3D + LOD Organize (Blender): new Model QC button - read-only checklist of model notes with a tick box each and a Check button.",
+        "Import 3D + LOD Organize: if the asset group already exists in the scene, the new import goes into <asset>_copy (then _copy2...) instead of merging into it.",
+        "After a successful Publish Krishna a short 2D confetti burst plays over Maya with a small Congratulations text (about 2 seconds, click-through, never blocks Maya).",
+        "Publish Krishna: new tick \"Auto screenshot of the rig\" (on by default). After the rebuild KRT takes a front-view viewport screenshot (shaded, textured, no wireframe, controls visible, framed on the *_a_geo meshes + controls) and uploads it as the thumbnail and review file of the rig and work-folder versions.",
+        "Publish Krishna: before the rig scene is saved, model_version (from the Blender panel .blend) and cc_model_version (from the CC Import panel) are written on every mesh inside *_geo groups, and the publish comment always starts with a fixed, read-only \"Model vNN | CC vNNN\" part - you can still add your own text after it.",
+        "Version badge list: click an outdated entry to jump to that panel (it blinks for a moment).",
+        "New sidebar tab: KRT Logs. Live view of what KRT and Maya print (with the time gap to the previous line so slow steps stand out), filters (text, level, KRT only), Copy shown, Copy report (support info + last lines to paste to someone), Save, Open log folder. KRT lines and every error are also saved to Documents/KRT_Logs (daily files, 14 days kept).",
+        "Check PC2 writes timing lines to the log (cacheFile, each PC2 file, total) and no longer fails when the Playblast tab's anim path is a plain folder: it uses the newest .anim inside it or carries on with the scene's animation.",
+        "Playblast: a KRT file that stored an invalid animation path now falls back to the default Biped QC.anim and its frame range.",
+        "Compare Old vs New ABC: each referenced ABC goes under its own top group old_<file> / new_<file>.",
+        "Import 3D + LOD Organize panels organize only the meshes the import added; meshes already in the scene are ignored.",
+        "SkinCluster panel with Scale Control(s): scale -> unbind -> load skin -> restore scale, with log lines.",
+        "After a full build, deformers are ordered skinCluster > deltaMush > blendShape on every mesh.",
+    ]},
     {"version": "46.51", "date": "2026-11-27 15:00", "changes": [
         "Rig & Model Status: summary boxes per type (Characters / Props / Locations) with model and rig done / left; click a box to isolate those assets, click empty space to show all.",
         "Rig & Model Status: props and locations count workfileModel_lod as their model (characters still use workfileMaster_model only).",

@@ -206,10 +206,15 @@ def _export_pc2(transforms, out_dir, start, end, prog=None):
     sel, t0 = cmds.ls(selection=True, long=True) or [], cmds.currentTime(q=True)
     if prog:
         prog.update(40, "Recording %d meshes, frames %d-%d (Maya cache) ... this is the slow part" % (len(shapes), start, end))
+    _log("recording %d mesh shapes, frames %d-%d (%d frames) with cacheFile - Maya shows no progress inside this call" % (
+        len(shapes), start, end, int(end) - int(start) + 1))
+    _t_cache = time.time()
     try:
         cmds.cacheFile(format="OneFile", directory=safe, fileName=cache_name, startTime=int(start), endTime=int(end),
                        sampleMultiplier=1, worldSpace=1, points=shapes)
+        _log("cacheFile finished in %.1fs" % (time.time() - _t_cache))
     except Exception as e:
+        _log("cacheFile FAILED after %.1fs: %s" % (time.time() - _t_cache, e))
         shutil.rmtree(tmp, ignore_errors=True)
         return ok, [("cacheFile", str(e))]
     finally:
@@ -235,9 +240,11 @@ def _export_pc2(transforms, out_dir, start, end, prog=None):
             continue
         used.add(name.lower())
         try:
+            _t_w = time.time()
             mel.eval('cacheFile -pc2 0 -pcf "%s" -f "%s" -dir "%s"' % (safe + base + ".pc2", base, safe))
             shutil.copy2(safe + base + ".pc2", os.path.join(out_dir, name + ".pc2"))
             ok.append(name)
+            _log("PC2 %d/%d written: %s (%.1fs)" % (idx + 1, len(owners), name, time.time() - _t_w))
         except Exception as e:
             errors.append((name, str(e)))
     shutil.rmtree(tmp, ignore_errors=True)
@@ -393,6 +400,35 @@ def _krt_version():
         return "?"
 
 
+def _usable_anim(ws, anim):
+    """The Playblast tab's anim field must be a Studio Library .anim item. If it points at a plain folder, use the
+    newest .anim item inside it; if there is none, carry on WITHOUT a test animation (the scene's own animation)."""
+    if not anim:
+        return ""
+    try:
+        if ws.pb_is_studiolibrary_anim_path(anim):
+            return anim
+    except Exception:
+        return anim
+    found = []
+    if os.path.isdir(anim):
+        for root, dirs, _files in os.walk(anim):
+            if root[len(anim):].count(os.sep) > 2:
+                dirs[:] = []
+                continue
+            for d in dirs:
+                if d.lower().endswith(".anim"):
+                    found.append(os.path.join(root, d))
+    found = [f for f in found if ws.pb_is_studiolibrary_anim_path(f)]
+    if found:
+        found.sort(key=lambda f: os.path.getmtime(f), reverse=True)
+        cmds.warning("[KRT] PC2: '%s' is not a .anim item - using the newest .anim inside it: %s" % (anim, found[0]))
+        return found[0].replace("\\", "/")
+    cmds.warning("[KRT] PC2: the Playblast tab's anim path '%s' is not a Studio Library .anim item and holds none - "
+                 "continuing with the scene's current animation." % anim)
+    return ""
+
+
 def _run(ws, blend_path):
     if not blend_path or not os.path.isfile(blend_path):
         _info("KRT - PC2 check", "Blender File not found:\n%s\n\nSet it in the 'Import 3D + LOD Organize (Blender)' panel first." % blend_path)
@@ -402,6 +438,7 @@ def _run(ws, blend_path):
         return
 
     anim = (ws.pb_anim_field.text() or "").strip() if hasattr(ws, "pb_anim_field") else ""
+    anim = _usable_anim(ws, anim)
     pattern = (ws.pb_pattern_field.text() or "*_ctl").strip() if hasattr(ws, "pb_pattern_field") else "*_ctl"
     ask = ("Check PC2 in Blender\n\nBlender file:\n%s\n\n" % blend_path +
            ("The test animation (%s) is loaded on the rig controls (%s) of this scene, PC2 is exported, and the "
@@ -426,7 +463,9 @@ def _run(ws, blend_path):
         prog.update(2, "Looking for Blender ...")
         blender = _find_blender()
         _log("Blender: " + blender)
+        _t_names = time.time()
         names = _blend_mesh_names(blender, blend_path, prog)
+        _log("read %d mesh names from the .blend in %.1fs" % (len(names), time.time() - _t_names))
         prog.update(15, "Matching Maya meshes with the %d meshes of the Blender file ..." % len(names))
         meshes = _matching_meshes(names)
         if not meshes:
@@ -449,14 +488,18 @@ def _run(ws, blend_path):
         undo_open = True
         if anim:
             prog.update(20, "Loading the test animation on the rig controls (%s) ..." % pattern)
+            _t_anim = time.time()
             okl, err, n = ws.pb_load_anim_on_filtered_controls(anim, pattern)
+            _log("test animation loaded on %d controls in %.1fs" % (n, time.time() - _t_anim))
             if not okl:
                 raise RuntimeError("Could not load the test animation:\n%s" % err)
             prog.update(35, "Animation loaded on %d controls." % n)
             if prog.cancelled():
                 raise _Cancelled()
 
+        _t_exp = time.time()
         ok, errors = _export_pc2(meshes, pc2_dir, start, end, prog)
+        _log("PC2 export done: %d ok, %d errors, %.1fs total" % (len(ok), len(errors), time.time() - _t_exp))
     except BaseException:
         prog.close()
         shutil.rmtree(work, ignore_errors=True)

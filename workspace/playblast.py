@@ -1578,7 +1578,19 @@ class WorkspacePlayblastMixin(object):
             return
         self.pb_camera_field.setText(pb_data.get("camera", ""))
         self.pb_group_field.setText(pb_data.get("group", ""))
-        self.pb_anim_field.setText(pb_data.get("anim_path", ""))
+        saved_anim = (pb_data.get("anim_path", "") or "").strip()
+        default_anim = "P:/rigging_team/Rigging_local_share/QC/Rig_QC_animation/playblast/Biped QC.anim"
+        if saved_anim and not self.pb_is_studiolibrary_anim_path(saved_anim) and self.pb_is_studiolibrary_anim_path(default_anim):
+            # the file stored a path that is not a Studio Library .anim clip (e.g. a plain folder): fall back to the
+            # studio default clip and its own frame range instead of keeping a path that cannot load
+            cmds.warning("[KRT] Playblast: the saved animation path '{}' is not a .anim clip - using the default "
+                         "Biped QC.anim and its frame range.".format(saved_anim))
+            saved_anim = default_anim
+            s_f, e_f = self.pb_get_anim_frame_range(default_anim)
+            pb_data = dict(pb_data)
+            pb_data["start_frame"] = str(int(s_f)) if s_f is not None else "1001"
+            pb_data["end_frame"] = str(int(e_f)) if e_f is not None else "1100"
+        self.pb_anim_field.setText(saved_anim)
         self.pb_output_field.setText(pb_data.get("output_path", ""))
         self.pb_project_field.setText(pb_data.get("project", ""))
         self.pb_character_field.setText(pb_data.get("character", ""))

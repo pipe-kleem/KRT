@@ -406,6 +406,15 @@ class WorkspaceBuildMixin(object):
             self.main_window.setEnabled(True)
             self._report_build_timings(timings, elapsed)
 
+        if build_ok:
+            # Background clean-up after the LOD build: skinCluster above deltaMush above blendShape on every mesh.
+            try:
+                from ..utils import order_deformers_all_meshes
+                n = order_deformers_all_meshes()
+                cmds.warning("[KRT] Deformer order fixed (skinCluster > deltaMush > blendShape) on {} mesh(es).".format(n))
+            except Exception as e:
+                cmds.warning("[KRT] Deformer ordering skipped: {}".format(e))
+
         return build_ok
 
     def _report_build_timings(self, timings, elapsed):

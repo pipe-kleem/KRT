@@ -111,6 +111,12 @@ def scan_project(root, cutoff=None):
             if p2 and t2 >= mt:
                 mp, mt = p2, t2
         cp, ct = _latest(os.path.join(a, *_CC_SUB), _CC_EXT, cutoff)
+        lod_only = False
+        if atype == "characters" and not mp:
+            # no master model (a CC file may exist): a model that only exists in workfileModel_lod is still listed, but flagged (wrong place)
+            p2, t2 = _latest(os.path.join(a, "publish", "workfile", "workfileModel_lod"), _MODEL_EXT, cutoff)
+            if p2:
+                mp, mt, lod_only = p2, t2, True
         # Rig = newest .ma/.mb in rigMain/vNN/ OR in a sub-folder of rigMain (e.g. rigMain/rigging/vNNN/*_Rig_built.ma, hero/)
         rp, rt = "", 0.0
         rbase = os.path.join(a, *_RIG_SUB)
@@ -135,7 +141,7 @@ def scan_project(root, cutoff=None):
             state = "ok"
         cc_state = "" if not cp else ("old" if (not rp or rt < ct) else "ok")   # CC comes with modeling: red when the rig is older than it
         rows.append({"asset": rel, "type": atype, "model": mp, "model_t": mt, "cc": cp, "cc_t": ct, "cc_state": cc_state,
-                     "rig": rp, "rig_t": rt, "state": state})
+                     "rig": rp, "rig_t": rt, "state": state, "lod_only": lod_only})
     return rows
 
 
@@ -204,7 +210,7 @@ class WorkspaceStatusMixin(object):
         self.status_project.setMinimumWidth(240)
         bar.addWidget(self.status_project)
         self.status_search = QtWidgets.QLineEdit()
-        self.status_search.setPlaceholderText("Filter assets...")
+        self.status_search.setPlaceholderText("Filter assets...  (several names separated by comma)")
         self.status_search.setMinimumWidth(200)
         bar.addWidget(self.status_search)
         self.status_when = QtWidgets.QComboBox()
@@ -229,8 +235,13 @@ class WorkspaceStatusMixin(object):
         self.status_asof_date.setVisible(False)
         bar.addWidget(self.status_asof_date)
         bar.addStretch()
-        self.status_only_old = QtWidgets.QCheckBox("Only outdated")
-        bar.addWidget(self.status_only_old)
+        self.status_skip_nomodel = QtWidgets.QCheckBox("Skip empty")
+        self.status_skip_nomodel.setToolTip("Ignore assets that have neither a model / CC file nor a rig (empty folders) - they are left out of the list and of every count.")
+        bar.addWidget(self.status_skip_nomodel)
+        btn_iso = QtWidgets.QPushButton("Isolate selected")
+        btn_iso.setToolTip("Show only the rows you selected (click empty space in the list to show all again)")
+        btn_iso.setFixedHeight(28)
+        bar.addWidget(btn_iso)
         btn_copy = QtWidgets.QPushButton("Copy table")
         btn_copy.setToolTip("Copy every row currently shown (respects filter / sort) as tab-separated text - paste into Excel, chat or mail")
         btn_copy.setFixedHeight(28)
@@ -318,12 +329,14 @@ class WorkspaceStatusMixin(object):
         self._status_fill_projects()
         self.status_project.currentIndexChanged.connect(lambda *_: self.status_refresh())
         self.status_search.textChanged.connect(lambda *_: self._status_render())
-        self.status_only_old.toggled.connect(lambda *_: self._status_render())
+        self.status_table.cellDoubleClicked.connect(self._status_cell_copy)
+        self.status_skip_nomodel.toggled.connect(lambda *_: self._status_render())
         self.status_when.currentIndexChanged.connect(self._status_when_changed)
         self.status_from.dateChanged.connect(lambda *_: self._status_render())
         self.status_to.dateChanged.connect(lambda *_: self._status_render())
         btn_refresh.clicked.connect(lambda *_: self.status_refresh())
         btn_copy.clicked.connect(self._status_copy_all)
+        btn_iso.clicked.connect(self._status_isolate_selected)
         btn_sheet.clicked.connect(self._status_google_sheet)
         self.status_asof.toggled.connect(self._status_asof_changed)
         self.status_asof_date.dateChanged.connect(lambda *_: self._status_render())
@@ -463,6 +476,11 @@ class WorkspaceStatusMixin(object):
         suffix = " (%d assets)" % len(rs) if len(rs) > 1 else ""
         menu = QtWidgets.QMenu(self)
         acts = {}
+        a_iso = menu.addAction("Isolate selected%s" % suffix)
+        a_all = None
+        if getattr(self, "_status_iso", None):
+            a_all = menu.addAction("Show all (clear isolate)")
+        menu.addSeparator()
         for key, name in (("model", "model"), ("cc", "CC"), ("rig", "rig")):
             paths = [r[key] for r in rs if r[key]]
             a = menu.addAction("Copy %s path%s" % (name, suffix))
@@ -490,6 +508,12 @@ class WorkspaceStatusMixin(object):
             ch = menu.exec(gp)
         except AttributeError:
             ch = menu.exec_(gp)
+        if ch is not None and ch is a_iso:
+            self._status_isolate_selected()
+            return
+        if ch is not None and a_all is not None and ch is a_all:
+            self._status_clear_sel()
+            return
         if ch in acts:
             kind, items = acts[ch]
             if not items:
@@ -509,6 +533,15 @@ class WorkspaceStatusMixin(object):
                     except Exception:
                         pass
 
+    def _status_cell_copy(self, row, col):
+        """Double-click any cell: copy its text to the clipboard."""
+        it = self.status_table.item(row, col)
+        if it is None:
+            return
+        txt = it.text().strip()
+        QtWidgets.QApplication.clipboard().setText(txt)
+        QtWidgets.QToolTip.showText(QtGui.QCursor.pos(), "Copied: " + txt, self.status_table)
+
     def _status_style_boxes(self):
         sel = getattr(self, "_status_sel", None)
         hit = None
@@ -526,13 +559,25 @@ class WorkspaceStatusMixin(object):
         self._status_style_boxes()
         self._status_render()
 
+    def _status_isolate_selected(self):
+        """Show only the currently selected table rows (right-click > Isolate selected, or the toolbar button)."""
+        rs = self._status_selected_rows()
+        if not rs:
+            return
+        self._status_iso = {(r["asset"], r["type"]) for r in rs}
+        self._status_render()
+
     def _status_clear_sel(self):
-        if getattr(self, "_status_sel", None) is not None:
+        if getattr(self, "_status_sel", None) is not None or getattr(self, "_status_iso", None):
             self._status_sel = None
+            self._status_iso = None
             self._status_style_boxes()
             self._status_render()
 
     def _status_match(self, r):
+        iso = getattr(self, "_status_iso", None)
+        if iso and (r["asset"], r["type"]) not in iso:
+            return False
         sel = getattr(self, "_status_sel", None)
         if not sel:
             return True
@@ -561,6 +606,8 @@ class WorkspaceStatusMixin(object):
         per = self._status_period()
         if per:
             rows = [r for r in rows if any(per[0] <= t < per[1] for t in (r["model_t"], r["cc_t"], r["rig_t"]) if t)]
+        if self.status_skip_nomodel.isChecked():
+            rows = [r for r in rows if r["model"] or r["cc"] or r["rig"]]
         total = len(rows)
         n_model = sum(1 for r in rows if r["model"] or r["cc"])
         n_rig = sum(1 for r in rows if r["rig"])
@@ -589,10 +636,8 @@ class WorkspaceStatusMixin(object):
             self.installEventFilter(self._status_clr)
             self.status_table.viewport().installEventFilter(self._status_clr)
 
-        flt = self.status_search.text().strip().lower()
-        only_old = self.status_only_old.isChecked()
-        shown = [r for r in rows if (not flt or flt in (r["asset"] + " " + r["type"]).lower())
-                 and (not only_old or r["state"] in ("old", "norig"))]
+        terms = [t.strip().lower() for t in re.split(r"[,;\n]", self.status_search.text()) if t.strip()]
+        shown = [r for r in rows if (not terms or any(t in (r["asset"] + " " + r["type"]).lower() for t in terms))]
         shown = [r for r in shown if self._status_match(r)]
         self._status_shown = shown
         t = self.status_table
@@ -606,6 +651,10 @@ class WorkspaceStatusMixin(object):
             vals = [r["asset"], r["type"], _ver(r["model"]) or ("-" if not r["model"] else "?"), _fmt(r["model_t"]),
                     _ver(r["cc"]) or ("-" if not r["cc"] else "?"), _fmt(r["cc_t"]),
                     _ver(r["rig"]) or ("-" if not r["rig"] else "?"), _fmt(r["rig_t"]), label[r["state"]]]
+            if r.get("lod_only"):
+                vals[8] += "  (model only in LOD folder)"
+            elif r["state"] == "nomodel" and r["rig"]:
+                vals[8] += "  (might be old / downloaded rig)"
             tips = ["", "", r["model"], r["model"], r["cc"], r["cc"], r["rig"], r["rig"], ""]
             cc_col = {"ok": _GREEN, "old": _RED}.get(r["cc_state"], _GREY)
             for c, v in enumerate(vals):
@@ -622,6 +671,9 @@ class WorkspaceStatusMixin(object):
                     f.setBold(True)
                     it.setFont(f)
                     it.setTextAlignment(QtCore.Qt.AlignCenter)
+                elif c in (2, 3) and r.get("lod_only"):
+                    it.setForeground(QtGui.QColor("#ffb74d"))
+                    it.setToolTip("Model found only in workfileModel_lod (not in workfileMaster_model):\n" + r["model"])
                 elif c in (4, 5):
                     it.setForeground(QtGui.QColor(cc_col))
                 elif c == 0 or c >= 6:

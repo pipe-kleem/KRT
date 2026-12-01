@@ -328,3 +328,41 @@ def re_skin_meshes(meshes=None):
         except Exception as e:
             errors.append("'{}' failed to re-skin: {}".format(obj, e))
     return done, errors
+
+
+# ---------------------------------------------------------------------------
+# Deformer order: skinCluster -> deltaMush -> blendShape (everything else after)
+# ---------------------------------------------------------------------------
+_DEFORMER_PRIORITY = ["skinCluster", "deltaMush", "blendShape"]
+_DEFORMER_TYPES = ["skinCluster", "blendShape", "cluster", "ffd", "wire", "wrap", "deltaMush", "tension", "proximityWrap"]
+
+
+def order_deformers_all_meshes(meshes=None):
+    """Put the deformers of every mesh in the hierarchy skinCluster, deltaMush, blendShape, then the rest.
+    `meshes` = shape names to limit it to (default: every non-intermediate mesh in the scene).
+    Returns the number of meshes that had 2+ deformers and were ordered."""
+    if meshes is None:
+        meshes = cmds.ls(type="mesh", long=True, noIntermediate=True) or []
+
+    def prio(node):
+        t = cmds.nodeType(node)
+        return _DEFORMER_PRIORITY.index(t) if t in _DEFORMER_PRIORITY else len(_DEFORMER_PRIORITY)
+
+    count = 0
+    for shape in meshes:
+        try:
+            hist = cmds.listHistory(shape, pruneDagObjects=True) or []
+            raw = [n for n in hist if cmds.nodeType(n) in _DEFORMER_TYPES]
+            if len(raw) < 2:
+                continue
+            ordered = sorted(raw, key=prio)
+            for i in range(len(ordered) - 1):
+                for j in range(i + 1, len(ordered)):
+                    try:
+                        cmds.reorderDeformers(ordered[i], ordered[j], shape)
+                    except Exception:
+                        pass
+            count += 1
+        except Exception:
+            continue
+    return count

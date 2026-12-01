@@ -141,7 +141,7 @@ class KRT_Tool(MayaQWidgetBaseMixin, QtWidgets.QDialog):
         # Stage 54: icon-only buttons (full name in the tooltip) - leaves the
         # top bar's width to the session tabs.
         self.btn_load_json = QtWidgets.QPushButton("📂")
-        self.btn_load_json.setToolTip("Load JSON Pipeline")
+        self.btn_load_json.setToolTip("Load JSON Pipeline (opens P:/rigging_team/Rigging_local_share/all_Rigs when available)")
         self.btn_load_json.setFixedWidth(34)
         self.btn_load_json.setStyleSheet("background-color: #3e3e42; font-weight: bold; padding: 5px;")
         self.btn_load_json.clicked.connect(self.trigger_browse_pipeline)
@@ -157,11 +157,6 @@ class KRT_Tool(MayaQWidgetBaseMixin, QtWidgets.QDialog):
         self.btn_save_session.setFixedWidth(34)
         self.btn_save_session.setStyleSheet("background-color: #2bb5a8; font-weight: bold; color: white; padding: 5px;")
         self.btn_save_session.clicked.connect(self.open_advanced_save_dialog)
-
-        self.btn_browse_path = QtWidgets.QPushButton("📂")
-        self.btn_browse_path.setToolTip("Browse and load a JSON session file")
-        self.btn_browse_path.setStyleSheet("background-color: transparent; font-size: 16px;")
-        self.btn_browse_path.clicked.connect(self.browse_session_path)
 
         lbl_path = QtWidgets.QLabel(" Current Path:")
         lbl_path.setStyleSheet("color: #ccc; font-weight: bold;")
@@ -182,7 +177,6 @@ class KRT_Tool(MayaQWidgetBaseMixin, QtWidgets.QDialog):
         sc_layout.addWidget(self.btn_load_json)
         sc_layout.addWidget(self.btn_reset)
         sc_layout.addWidget(self.btn_save_session)
-        sc_layout.addWidget(self.btn_browse_path)
         sc_layout.addWidget(lbl_path)
         sc_layout.addWidget(self.session_path_field)
         sc_layout.addWidget(self.btn_load_path)

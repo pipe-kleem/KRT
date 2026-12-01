@@ -45,7 +45,8 @@ def clean_export(abc_path):
             continue
         try:
             if not obj.visible_get():
-                LAST_HIDDEN.append((obj.name, "hidden collection"))
+                LAST_HIDDEN.append((obj.name, "hidden collection / hidden parent"))
+                continue        # hidden through its collection or parent: not exported either
         except Exception:
             pass
         obj.select_set(True)

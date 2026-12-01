@@ -11,6 +11,7 @@ from .executors import WorkspaceExecutorsMixin
 from .playblast import WorkspacePlayblastMixin
 from .root_path import WorkspaceRootPathMixin
 from .status_page import WorkspaceStatusMixin
+from .logs_page import WorkspaceLogsMixin
 from .pc2_check import WorkspacePc2Mixin
 from .project_init import WorkspaceProjectInitMixin
 
@@ -76,7 +77,7 @@ class CurrentPageStackedWidget(QtWidgets.QStackedWidget):
     def setCurrentWidget(self, widget):
         super(CurrentPageStackedWidget, self).setCurrentWidget(widget)
         self._after_switch()
-class SessionWorkspace(WorkspacePc2Mixin, WorkspaceStatusMixin, WorkspaceProjectInitMixin, WorkspaceRootPathMixin, WorkspaceLodsMixin, WorkspacePagesMixin, WorkspacePanelsMixin, WorkspaceBuildMixin, WorkspacePipelineIoMixin, WorkspaceExecutorsMixin, WorkspacePlayblastMixin, QtWidgets.QWidget):
+class SessionWorkspace(WorkspacePc2Mixin, WorkspaceLogsMixin, WorkspaceStatusMixin, WorkspaceProjectInitMixin, WorkspaceRootPathMixin, WorkspaceLodsMixin, WorkspacePagesMixin, WorkspacePanelsMixin, WorkspaceBuildMixin, WorkspacePipelineIoMixin, WorkspaceExecutorsMixin, WorkspacePlayblastMixin, QtWidgets.QWidget):
     # Stage 51: sidebar widths - expanded, and the thin rail that is all
     # that remains when the LOD Manager is collapsed to the left.
     SIDEBAR_WIDTH = 230
@@ -194,10 +195,11 @@ class SessionWorkspace(WorkspacePc2Mixin, WorkspaceStatusMixin, WorkspaceProject
         self.btn_scripts = self.create_nav_btn("🧰", "Rigging Workspace - Script/Tools Library")
         self.btn_playblast = self.create_nav_btn("🎬", "Playblast")
         self.btn_status = self.create_nav_btn("\U0001F4CA", "Rig & Model Status - all assets of a project")
+        self.btn_logs = self.create_nav_btn("\U0001F4DC", "KRT Logs - what KRT is doing in the background (errors, delays)")
         self.btn_docs = self.create_nav_btn("📖", "Open Documentation")
         self.btn_prof = self.create_nav_btn("👤", "User Profile Settings")
 
-        for b in [self.btn_file, self.btn_rig, self.btn_node, self.btn_scripts, self.btn_playblast, self.btn_status, self.btn_docs]: act_layout.addWidget(b)
+        for b in [self.btn_file, self.btn_rig, self.btn_node, self.btn_scripts, self.btn_playblast, self.btn_status, self.btn_logs, self.btn_docs]: act_layout.addWidget(b)
         act_layout.addStretch(); act_layout.addWidget(self.btn_prof)
 
         # Stage 51: the sidebar (LOD MANAGER / SESSION GRAPH) collapses to
@@ -295,6 +297,7 @@ class SessionWorkspace(WorkspacePc2Mixin, WorkspaceStatusMixin, WorkspaceProject
         self.workspace_stack.addWidget(self.page_scripts())   # 5
         self.workspace_stack.addWidget(self.page_playblast()) # 6
         self.workspace_stack.addWidget(self.page_status())    # 7
+        self.workspace_stack.addWidget(self.page_logs())      # 8
 
         self.layout_main.addWidget(self.activity_bar)
         self.layout_main.addWidget(self.sidebar)
@@ -308,6 +311,7 @@ class SessionWorkspace(WorkspacePc2Mixin, WorkspaceStatusMixin, WorkspaceProject
         self.btn_scripts.clicked.connect(lambda: self.switch_tab(5))
         self.btn_playblast.clicked.connect(lambda: self.switch_tab(6))
         self.btn_status.clicked.connect(lambda: self.switch_tab(7))
+        self.btn_logs.clicked.connect(lambda: self.switch_tab(8))
         
         self.switch_tab(1)
         self.create_lod_workspace("LOD0")
@@ -335,6 +339,8 @@ class SessionWorkspace(WorkspacePc2Mixin, WorkspaceStatusMixin, WorkspaceProject
             self.refresh_playblast_list()
         elif index == 7:
             self.status_refresh()
+        elif index == 8:
+            self._logs_redraw()
 
     def toggle_autosave(self, state):
         self.session_manager.data["auto_save_enabled"] = state

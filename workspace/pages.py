@@ -158,6 +158,10 @@ class WorkspacePagesMixin(object):
         self.krt_file_field.setReadOnly(True)
         self.krt_file_field.setPlaceholderText("Not saved yet")
         file_row.addWidget(self.krt_file_field, 1)
+        btn_file_versions = QtWidgets.QPushButton("Versions")
+        btn_file_versions.setToolTip("List every saved version of this KRT file (with its date); pick one to load it.")
+        btn_file_versions.clicked.connect(self.show_krt_file_versions)
+        file_row.addWidget(btn_file_versions)
         btn_file_refresh = QtWidgets.QPushButton("Refresh")
         btn_file_refresh.setToolTip("Check again whether a newer version of this KRT file exists")
         btn_file_refresh.clicked.connect(lambda: self.refresh_krt_file_status(fresh=True))
@@ -479,9 +483,11 @@ class WorkspacePagesMixin(object):
         menu.setStyleSheet("background-color: #252526; color: white; border: 1px solid #2bb5a8;")
         if not rep:
             menu.addAction("All panels are on the latest version").setEnabled(False)
+        targets = {}
         for _panel, (label, _w, cur, newer) in rep:
             a = menu.addAction("%s:  %s  ->  %s" % (label, os.path.basename(cur), os.path.basename(newer)))
-            a.setEnabled(False)
+            a.setToolTip("Click to go to this panel")
+            targets[a] = _panel
         if rep:
             menu.addSeparator()
             act = menu.addAction("Update all to latest")
@@ -491,6 +497,58 @@ class WorkspacePagesMixin(object):
         chosen = menu.exec(pos) if IS_PYSIDE6 else menu.exec_(pos)
         if act is not None and chosen is act:
             self.update_all_to_latest()
+        elif chosen in targets:
+            self.goto_panel(targets[chosen])
+
+    def goto_panel(self, panel):
+        """Switch to the Rig Builder, select the LOD that holds `panel`, scroll to it, open it and flash it."""
+        try:
+            self.switch_tab(1)
+            stack = self.lod_stack
+            for i in range(stack.count()):
+                c = getattr(stack.widget(i), "panels_container", None)
+                if c is None:
+                    continue
+                if any(c.layout.itemAt(j).widget() is panel for j in range(c.layout.count())):
+                    if stack.currentIndex() != i:
+                        self.lod_list.setCurrentRow(i)
+                        stack.setCurrentIndex(i)
+                    break
+            if hasattr(panel, "set_collapsed"):
+                try:
+                    panel.set_collapsed(False)
+                except Exception:
+                    pass
+            QtWidgets.QApplication.processEvents()
+            sc = panel.parent()
+            while sc is not None and not isinstance(sc, QtWidgets.QScrollArea):
+                sc = sc.parent()
+            if sc is not None:
+                sc.ensureWidgetVisible(panel, 20, 80)
+            self._flash_widget(panel)
+        except Exception as e:
+            cmds.warning("[KRT] Could not go to the panel: {}".format(e))
+
+    def _flash_widget(self, w, seconds=2.5):
+        """Blink an amber overlay on top of `w` for a couple of seconds (does not touch the panel's own style)."""
+        ov = QtWidgets.QFrame(w)
+        ov.setAttribute(QtCore.Qt.WA_TransparentForMouseEvents)
+        ov.setGeometry(w.rect())
+        ov.setStyleSheet("QFrame { background: rgba(255, 193, 7, 70); border: 3px solid #ffc107; border-radius: 4px; }")
+        ov.show()
+        ov.raise_()
+        state = {"n": 0}
+        tm = QtCore.QTimer(ov)
+        tm.setInterval(280)
+
+        def tick():
+            state["n"] += 1
+            ov.setVisible(state["n"] % 2 == 0)
+            if state["n"] >= int(seconds * 1000 / 280):
+                tm.stop()
+                ov.deleteLater()
+        tm.timeout.connect(tick)
+        tm.start()
 
     def update_all_to_latest(self, *_):
         n = 0
@@ -502,6 +560,28 @@ class WorkspacePagesMixin(object):
                     cmds.warning("[KRT] Update to latest failed for a panel: %s" % e)
         cmds.warning("[KRT] Updated %d path(s) to the latest version." % n)
         self.refresh_versions_badge(fresh=True)
+
+    def show_krt_file_versions(self):
+        """Versions button on the KRT File row: every saved version of the loaded pipeline json, with its date."""
+        menu = QtWidgets.QMenu(self)
+        menu.setStyleSheet("background-color: #252526; color: white; border: 1px solid #2bb5a8;")
+        a_latest = menu.addAction("Load latest version")
+        menu.addSeparator()
+        v_actions = self.populate_pipeline_versions_menu(menu)
+        cur = (getattr(self, "session_path", "") or "").replace("\\", "/")
+        paths = list(v_actions.values())
+        a_latest.setEnabled(bool(paths) and paths[-1] != cur)
+        if not paths:
+            a = menu.addAction("This session has not been saved yet")
+            a.setEnabled(False)
+        btn = self.sender()
+        pos = btn.mapToGlobal(btn.rect().bottomLeft()) if btn is not None else QtGui.QCursor.pos()
+        chosen = menu.exec(pos) if IS_PYSIDE6 else menu.exec_(pos)
+        if chosen is None:
+            return
+        target = paths[-1] if chosen is a_latest else v_actions.get(chosen)
+        if target and target != cur:
+            self.load_pipeline_from_file(target)
 
     def show_rig_header_menu(self):
         """The "..." button next to Rig Name (Stage 36): right now this is

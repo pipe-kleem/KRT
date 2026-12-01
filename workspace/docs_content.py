@@ -127,7 +127,7 @@ Rig = the newest <code>.ma</code> / <code>.mb</code> in <code>&lt;asset&gt;/publ
 <li><b>CC</b> columns: newest <code>.ccProject</code> in <code>publish/workfile/workfileCc_model/vNN/</code>; the CC cell is red when the rig is older than it (or there is no rig), green otherwise. The rig counts as old if it is older than the newest model <i>or</i> CC file.</li>
 <li>The count line shows assets, models, rigs, up to date, outdated and missing.</li>
 <li><b>Date filter</b> (next to the filter box): Any date, Today, Yesterday, Last 7 days, Last 30 days, or Between dates (two date pickers appear). Only assets whose model, CC or rig file was saved in that period are shown; the counts follow the filter.</li>
-<li><b>Filter</b> by asset name, <b>Only outdated</b> toggle, and <b>Refresh</b> to re-scan (also refreshes when you open the tab).</li>
+<li><b>Filter</b> by asset name, <b>Skip empty</b> toggle (hides assets with no model and no rig), and <b>Refresh</b> to re-scan (also refreshes when you open the tab).</li>
 <li>A row is <span class="red">red</span> when the latest model file is newer than the latest rig file (or there is no rig) and
 <span class="green">green</span> when the rig is at least as new as the model. Grey = no model.</li>
 <li><b>Copy table</b> copies every row currently shown (filter and sort applied) as neatly aligned plain text (asset, model / CC / rig version and date, status - no file paths), so it reads well in a .txt file, chat or mail. Use right-click to copy a file path.</li>
@@ -188,7 +188,7 @@ turns on their emitter mesh in memory, so they no longer arrive as an empty tran
 <li><b>Wrinkle window:</b> stays open until you answer - the X button does nothing; press <i>Wrinkles OK</i> (imports the ABC) or <i>NOT OK</i> (deletes the ABC). Its temporary frames are deleted when it closes.</li>
 <li><b>Hidden meshes:</b> after the export, before the wrinkle window, an information popup lists every mesh that is hidden in the .blend (eye icon, monitor icon or hidden collection) and was therefore not exported. Press OK to continue.</li>
 <li><b>ABC folder:</b> the ABC is saved next to the current ABC path, or into the Rig Root's existing <code>model</code> / <code>Model</code> folder (whatever its spelling).</li>
-<li><b>Compare Old vs New ABC</b> opens the <a href="krt:compare">mesh Compare tool</a> with the new ABC and the previous one preselected.</li>
+<li><b>Compare Old vs New ABC</b> opens the <a href="krt:compare">mesh Compare tool</a> with the new ABC and the previous one preselected. Each referenced ABC is put under its own top group, <code>old_&lt;file&gt;</code> / <code>new_&lt;file&gt;</code> (the file name carries the version).</li>
 <li><b>Blender File field:</b> <span class="red">light red</span> = a newer .blend exists, <span class="green">light green</span> = latest.
 <b>Refresh</b> re-checks; <b>Versions</b> lists every .blend with date to switch. The ABC path has Switch Version in the ... menu.</li>
 </ul>

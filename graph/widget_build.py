@@ -29,6 +29,14 @@ class GraphBuildMixin(object):
 
         plebe_template_path = self.workspace.resolve_path(node.plebe_template_path or "")   # Stage 41
         if not plebe_template_path or not os.path.exists(plebe_template_path):
+            # The saved path often points into another user's profile (C:/Users/<other>/Documents/maya/...).
+            # Look for the same template in THIS machine's mGear plebes_templates folder instead.
+            local = self._find_local_plebe_template(node, mg_plebes)
+            if local:
+                cmds.warning("[KRT] Plebe template not found at the saved path - using this machine's copy: " + local)
+                node.plebe_template_path = local
+                plebe_template_path = local
+        if not plebe_template_path or not os.path.exists(plebe_template_path):
             cmds.warning(f"'{node.display_title}' has no valid Plebe character template set. "
                          "Right-click it isn't available - use 'Change Template...' in the Node tab.")
             return None
@@ -42,6 +50,27 @@ class GraphBuildMixin(object):
             cmds.warning(f"Failed to load Plebe character template: {node.plebe_template_path}")
             return None
         return plebe
+
+    def _find_local_plebe_template(self, node, mg_plebes):
+        folder = os.path.join(os.path.dirname(mg_plebes.__file__), "plebes_templates")
+        if not os.path.isdir(folder):
+            return ""
+        names = []
+        saved = (node.plebe_template_path or "").replace("\\", "/").split("/")[-1]
+        if saved:
+            names.append(saved.lower())
+        tname = (getattr(node, "plebe_template_name", "") or "").strip()
+        if tname:
+            names.append(re.sub(r"[^a-z0-9]+", "_", tname.lower()).strip("_") + ".json")
+        title = (getattr(node, "display_title", "") or "") + " " + (getattr(node, "custom_name", "") or "")
+        m = re.search(r"character\s*creator\s*(\d)", title, re.I)
+        if m:
+            names.append("character_creator_%s.json" % m.group(1))
+        files = {f.lower(): f for f in os.listdir(folder) if f.lower().endswith(".json")}
+        for n in names:
+            if n in files:
+                return os.path.join(folder, files[n]).replace("\\", "/")
+        return ""
 
     def plebe_import_fbx(self, node):
         """Right-click action: import the character FBX (mesh/skeleton) that

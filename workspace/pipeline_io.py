@@ -189,8 +189,12 @@ class WorkspacePipelineIoMixin(object):
         # lands where their published pipeline JSONs live, instead of a default.
         kwargs = {'fm': 1, 'ff': "JSON (*.json)", 'caption': "Load Pipeline JSON"}
         from ..utils.paths import DEFAULT_RIGS_ROOT
-        if os.path.isdir(DEFAULT_RIGS_ROOT):
-            # always open at the shared rigs folder when it is reachable
+        root = (self.rig_root() or "").replace("\\", "/")
+        if root and os.path.isdir(root):
+            # a KRT file / rig is already loaded: stay in THAT asset's folder
+            start_dir = root
+        elif os.path.isdir(DEFAULT_RIGS_ROOT):
+            # nothing loaded yet: the shared rigs folder
             start_dir = DEFAULT_RIGS_ROOT.replace("\\", "/")
         else:
             start_dir = (self.get_current_publish_dir() or "").replace("\\", "/")

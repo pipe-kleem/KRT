@@ -461,6 +461,10 @@ class WorkspacePagesMixin(object):
         return rep
 
     def refresh_versions_badge(self, fresh=False):
+        try:
+            self.refresh_foreign_assets()
+        except Exception:
+            pass
         btn = getattr(self, "btn_ver_status", None)
         if btn is None:
             return

@@ -91,7 +91,7 @@ class SortablePanel(CollapseMixin, SelectableMixin, CacheMixin, QtWidgets.QFrame
         self.btn_run.setFixedWidth(130)
         self.btn_run.setStyleSheet("background-color: #2bb5a8; color: white; font-weight: bold;")
 
-        if p_type in ("NOTE", "DELETE_OBJ", "ZERO_OUT", "PARENT_OBJ", "BREATHING", "FACIAL_EXTRACT"):
+        if p_type in ("NOTE", "DELETE_OBJ", "ZERO_OUT", "PARENT_OBJ", "BREATHING", "FACIAL_EXTRACT", "FAN_STRETCHY"):
             # None of these types show the generic path/code field (see
             # below - it's hidden for all of them, they each have their
             # own dedicated name field instead), so Delete/More-Options go
@@ -577,6 +577,8 @@ class SortablePanel(CollapseMixin, SelectableMixin, CacheMixin, QtWidgets.QFrame
             self._build_breathing_ui(main_layout)
         if p_type == "FAN_STRETCHY":
             self._build_fan_stretchy_ui(main_layout)
+        if p_type == "FAN_STRETCHY_SAVE":
+            self.field.setPlaceholderText("Fan + Stretchy data file (empty = newest in the Script folder). LOAD FAN DATA applies it; save from the '...' menu.")
         if p_type == "FACIAL_EXTRACT":
             self._build_facial_extract_ui(main_layout)
 
@@ -909,7 +911,7 @@ class SortablePanel(CollapseMixin, SelectableMixin, CacheMixin, QtWidgets.QFrame
             except Exception as e:
                 om.MGlobal.displayError(f"Failed to export skin: {e}")
 
-        elif self.p_type == "FAN_STRETCHY":
+        elif self.p_type == "FAN_STRETCHY_SAVE":
             from ..PanelScripts.fan_stretchy import tool as _fs
             try:
                 n_fan, n_str = _fs.save(save_path, merge_from=self.path().strip())
@@ -1041,7 +1043,7 @@ class SortablePanel(CollapseMixin, SelectableMixin, CacheMixin, QtWidgets.QFrame
             ff = "Joint Positions (*.json);;All Files (*.*)"
             caption = "Save Joint Positions As"
             default_name = "joint_positions_v001" + default_ext
-        elif self.p_type == "FAN_STRETCHY":
+        elif self.p_type in ("FAN_STRETCHY", "FAN_STRETCHY_SAVE"):
             default_ext = ".json"
             ff = "Fan + Stretchy data (*.json);;All Files (*.*)"
             caption = "Save Fan + Stretchy Data As"
@@ -1153,7 +1155,7 @@ class SortablePanel(CollapseMixin, SelectableMixin, CacheMixin, QtWidgets.QFrame
     # Panels whose main path field holds a real file: they get the red/green latest-version colour and the
     # left-click "Versions" button.
     VERSIONED_FIELD_TYPES = ("SCRIPT", "GLOBAL_SCRIPT", "IMPORT_3D", "IMPORT_LOD", "IMPORT_BLEND", "CC_IMPORT",
-                             "JSON", "TWEAKER", "SHAPES", "MATERIAL", "JOINT_POS", "JOINT_TRANSFER", "FAN_STRETCHY")
+                             "JSON", "TWEAKER", "SHAPES", "MATERIAL", "JOINT_POS", "JOINT_TRANSFER", "FAN_STRETCHY_SAVE")
     _STEP_STATE_STYLE = {"": ("", "#888"), "running": ("...", "#ffca28"),
                          "ok": ("\u2714", "#4CAF50"), "error": ("\u2718", "#f44336")}
 
@@ -1333,7 +1335,12 @@ class SortablePanel(CollapseMixin, SelectableMixin, CacheMixin, QtWidgets.QFrame
 
     # -- FAN + STRETCHY (PanelScripts/fan_stretchy) ------------------------------------------------
     def _build_fan_stretchy_ui(self, main_layout):
-        self.field.setPlaceholderText("Data file in the Script folder - '...' > Save Fan + Stretchy Data (empty = default data)")
+        # No data-file field here: the build always uses the LATEST data file saved by the
+        # "SAVE FAN + STRETCHY DATA" panel (rig Script folder), or the built-in default data if there is none.
+        self.field.setVisible(False)
+        if hasattr(self, "btn_versions"):
+            self.btn_versions.setVisible(False)
+        self.field.setPlaceholderText("Data file in the Script folder (saved with a 'Save Fan + Stretchy Data' panel). Empty = default data")
         row = QtWidgets.QHBoxLayout()
         row.setContentsMargins(25, 0, 0, 0)
         self.fs_checks = {}
@@ -1349,22 +1356,42 @@ class SortablePanel(CollapseMixin, SelectableMixin, CacheMixin, QtWidgets.QFrame
         main_layout.addLayout(row)
 
     def _fan_stretchy_path(self):
-        """The data file: the field if filled, else the default name inside the rig's Script folder (any spelling)."""
-        path = self.path().strip()
-        if not path:
-            from ..PanelScripts.fan_stretchy import tool as _fs
-            path = _fs.default_data_path(self.workspace.rig_root() or "")
-        return path
+        """The data file: the default name inside the rig's Script folder (any spelling); _fan_stretchy_run then takes its newest version."""
+        from ..PanelScripts.fan_stretchy import tool as _fs
+        return _fs.default_data_path(self.workspace.rig_root() or "")
 
     def _fan_stretchy_run(self):
         try:
             from ..PanelScripts.fan_stretchy import tool as _fs
             path = self._fan_stretchy_path()
-            if path and not os.path.isfile(path):
-                path = get_versioned_path(path, get_latest=True)
+            if path:
+                newest = get_versioned_path(path, get_latest=True)      # always the newest saved version
+                if newest and os.path.isfile(newest):
+                    path = newest
             ok, err = _fs.run(self.fs_checks["body"].isChecked(), self.fs_checks["hand"].isChecked(),
                               self.fs_checks["stretchy"].isChecked(), path if path and os.path.isfile(path) else "")
             return ok, err
+        except Exception:
+            return False, traceback.format_exc()
+
+    def _fan_stretchy_save_run(self):
+        """LOAD FAN DATA (run button of the data panel): apply the saved values of the data file to the fan / stretchy
+        joints that already exist in the scene. Saving is done from the panel's '...' menu (Save Fan + Stretchy Data)."""
+        try:
+            from ..PanelScripts.fan_stretchy import tool as _fs
+            path = self.path().strip() or _fs.default_data_path(self.workspace.rig_root() or "")
+            if path:
+                newest = get_versioned_path(path, get_latest=True)        # the newest saved version
+                if newest and os.path.isfile(newest):
+                    path = newest
+            if not path or not os.path.isfile(path):
+                return False, "LOAD FAN DATA: no saved data file found - save one first ('...' menu > Save Fan + Stretchy Data)."
+            n = _fs.apply_data(path, True, True, True)
+            if n:
+                cmds.warning("[KRT] Fan + Stretchy: %d saved values loaded from %s" % (n, os.path.basename(path)))
+            else:
+                cmds.warning("[KRT] Fan + Stretchy: nothing was loaded from %s - build the fan / stretchy joints first." % os.path.basename(path))
+            return True, ""
         except Exception:
             return False, traceback.format_exc()
 
@@ -2010,6 +2037,7 @@ class SortablePanel(CollapseMixin, SelectableMixin, CacheMixin, QtWidgets.QFrame
         "MODULE": "guides",
         "JOINT_POS": "cc_rig",
         "FAN_STRETCHY": "scripts",
+        "FAN_STRETCHY_SAVE": "scripts",
     }
 
     # ── IMPORT_BLEND: one-time Blender .blend -> ABC (KRT/PanelScripts/blend_abc_tool) ──
@@ -2392,7 +2420,7 @@ class SortablePanel(CollapseMixin, SelectableMixin, CacheMixin, QtWidgets.QFrame
             if parent and os.path.isdir(parent):
                 return parent
         root = self.workspace.rig_root()
-        if self.p_type == "FAN_STRETCHY" and root and os.path.isdir(root):
+        if self.p_type in ("FAN_STRETCHY", "FAN_STRETCHY_SAVE") and root and os.path.isdir(root):
             from ..PanelScripts.fan_stretchy import tool as _fs
             d = _fs.script_dir(root)           # Script / script / Scripts - whichever already exists
             if d:
@@ -2444,7 +2472,8 @@ class SortablePanel(CollapseMixin, SelectableMixin, CacheMixin, QtWidgets.QFrame
             actions_map[m.addAction("Add Joint Positions Panel (save/load joints)")] = ("JOINT POSITIONS", "JOINT_POS", offset)
             actions_map[m.addAction("Add Breathing Panel")] = ("BREATHING", "BREATHING", offset)
             actions_map[m.addAction("Add Facial Shape Extract Panel")] = ("FACIAL SHAPE EXTRACT", "FACIAL_EXTRACT", offset)
-            actions_map[m.addAction("Add Fan + Stretchy Panel (fan joints, muscle joints)")] = ("FAN + STRETCHY", "FAN_STRETCHY", offset)
+            actions_map[m.addAction("Add Fan + Stretchy Panel (create the joints)")] = ("FAN + STRETCHY", "FAN_STRETCHY", offset)
+            actions_map[m.addAction("Add Fan + Stretchy Data Panel (load / save the values)")] = ("FAN + STRETCHY DATA", "FAN_STRETCHY_SAVE", offset)
 
         _populate(add_above_menu, 0)
         _populate(add_below_menu, 1)
@@ -2530,6 +2559,12 @@ class SortablePanel(CollapseMixin, SelectableMixin, CacheMixin, QtWidgets.QFrame
         elif self.p_type == "FAN_STRETCHY":
             a_load = menu.addAction("Load data file")
             a_rem = menu.addAction("Remove file (use default data)")
+            menu.addSeparator()
+            switch_menu = menu.addMenu("Switch Version")
+            v_actions = self.populate_versions_menu(switch_menu)
+        elif self.p_type == "FAN_STRETCHY_SAVE":
+            a_load = menu.addAction("Load data file")
+            a_rem = menu.addAction("Clear file field")
             menu.addSeparator()
             a_save_over = menu.addAction("Save Fan + Stretchy Data (Overwrite)")
             a_save_new = menu.addAction("Save Fan + Stretchy Data (New Version)")
@@ -2651,7 +2686,7 @@ class SortablePanel(CollapseMixin, SelectableMixin, CacheMixin, QtWidgets.QFrame
         elif self.p_type == "JOINT_TRANSFER": kwargs['ff'] = "JSON (*.json);;All Files (*.*)"
         elif self.p_type == "FINGER_FIX": kwargs['ff'] = "Maya Files (*.ma *.mb);;All Files (*.*)"
         elif self.p_type == "JOINT_POS": kwargs['ff'] = "Joint Positions (*.json);;All Files (*.*)"
-        elif self.p_type == "FAN_STRETCHY": kwargs['ff'] = "Fan + Stretchy data (*.json);;All Files (*.*)"
+        elif self.p_type in ("FAN_STRETCHY", "FAN_STRETCHY_SAVE"): kwargs['ff'] = "Fan + Stretchy data (*.json);;All Files (*.*)"
         elif self.p_type == "PUBLISH": kwargs['fm'] = 3; kwargs['caption'] = "Select Publish Directory"
         else: return
         
@@ -2793,6 +2828,8 @@ class SortablePanel(CollapseMixin, SelectableMixin, CacheMixin, QtWidgets.QFrame
                     success, error_msg = self._joint_pos_run()
                 elif self.p_type == "FAN_STRETCHY":
                     success, error_msg = self._fan_stretchy_run()
+                elif self.p_type == "FAN_STRETCHY_SAVE":
+                    success, error_msg = self._fan_stretchy_save_run()
                 elif self.p_type == "BREATHING":
                     success, error_msg = self._breathing_run()
                 elif self.p_type == "FACIAL_EXTRACT":

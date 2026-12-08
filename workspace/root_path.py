@@ -49,6 +49,59 @@ class WorkspaceRootPathMixin(object):
     def resolve_path(self, text):
         return relpath.resolve(self.rig_root(), text)
 
+    # ---- paths that belong to another asset -------------------------------
+    def current_asset_name(self):
+        from ..utils import asset_check
+        name = self.edit_rig_name.text() if hasattr(self, "edit_rig_name") else ""
+        return asset_check.current_asset(self.rig_root(), name)
+
+    def refresh_foreign_assets(self):
+        """Mark every panel whose file path points into ANOTHER asset: red border + warning icon + tooltip."""
+        from ..utils import asset_check
+        asset = self.current_asset_name()
+        for panel in self._iter_all_panels():
+            bad = {}
+            if asset:
+                for attr, widget in list(vars(panel).items()):
+                    if not (attr == "field" or attr.endswith("_field")) or not isinstance(widget, QtWidgets.QLineEdit):
+                        continue
+                    try:
+                        txt = self.resolve_path(widget.text())
+                        others = asset_check.foreign_assets(txt, asset)
+                    except Exception:
+                        continue
+                    if others:
+                        bad[txt] = others
+            self._apply_foreign_flag(panel, bad, asset)
+
+    def _apply_foreign_flag(self, panel, bad, asset):
+        old = getattr(panel, "_foreign_assets", None) or {}
+        if old == bad:
+            return
+        panel._foreign_assets = bad
+        icon = getattr(panel, "icon_label", None)
+        if bad:
+            if icon is not None and not hasattr(panel, "_fa_orig"):
+                panel._fa_orig = (icon.text(), icon.styleSheet(), icon.toolTip())
+            lines = ["WRONG ASSET - this panel uses a file of another asset (this rig is '%s'):" % asset]
+            for path, others in bad.items():
+                lines.append("  %s   ->   %s" % (", ".join(others), path))
+            tip = "\n".join(lines)
+            if icon is not None:
+                icon.setText("\u26a0")
+                icon.setStyleSheet("font-size: 18px; color: #ff3b30; font-weight: bold;")
+            panel.setToolTip(tip)
+            if icon is not None:
+                icon.setToolTip(tip)
+        else:
+            if icon is not None and hasattr(panel, "_fa_orig"):
+                icon.setText(panel._fa_orig[0]); icon.setStyleSheet(panel._fa_orig[1]); icon.setToolTip(panel._fa_orig[2])
+            panel.setToolTip("")
+        try:
+            panel.update_style()
+        except Exception:
+            pass
+
     def relativize_path(self, text):
         return relpath.relativize(self.rig_root(), text)
 

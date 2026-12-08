@@ -141,7 +141,7 @@ class KRT_Tool(MayaQWidgetBaseMixin, QtWidgets.QDialog):
         # Stage 54: icon-only buttons (full name in the tooltip) - leaves the
         # top bar's width to the session tabs.
         self.btn_load_json = QtWidgets.QPushButton("📂")
-        self.btn_load_json.setToolTip("Load JSON Pipeline (opens P:/rigging_team/Rigging_local_share/all_Rigs when available)")
+        self.btn_load_json.setToolTip("Load JSON Pipeline (opens the loaded asset's folder; all_Rigs when nothing is loaded)")
         self.btn_load_json.setFixedWidth(34)
         self.btn_load_json.setStyleSheet("background-color: #3e3e42; font-weight: bold; padding: 5px;")
         self.btn_load_json.clicked.connect(self.trigger_browse_pipeline)

@@ -7,6 +7,11 @@ Keep it newest-first. The newest entry should match __version__ in __init__.py.
 
 ENTRIES = [
     {"version": "46.52", "date": "2026-11-30 12:00", "changes": [
+        "Fan + Stretchy is now two panels: FAN + STRETCHY (create the joints, always uses the newest saved data) and FAN + STRETCHY DATA (run button LOAD FAN DATA applies the saved values to the joints in the scene; saving is in its '...' menu). Old files with the combined panel still load as the create panel.",
+        "Top bar folder button: when a KRT file / rig is already loaded it opens that asset's folder; with nothing loaded it opens all_Rigs.",
+        "Panels whose file path belongs to ANOTHER asset (e.g. a suhotra_a skin in a tracker_a rig) now get a red border and a red warning icon; hover for the details. Checked every few seconds against the Rig Root / rig name.",
+        "Plebe (Character Creator 3) guide build: if the saved template path points into another user's profile, the matching template in this machine's mGear plebes_templates folder is used.",
+        "Model QC window no longer blocks Maya / KRT while it is open.",
         "Wrinkle check: the face camera is framed from the body size when the eye meshes sit at a different scale (a file whose CC eye was 100x off rendered an empty frame and skipped every wrinkle). ESC in the build window no longer reacts to ESC pressed in another popup and no longer uses an application-wide filter.",
         "Blend -> ABC: meshes hidden through a hidden collection or hidden parent are no longer exported (only the eye/monitor icon was honoured before). If no wrinkle channel changes the face, a popup now says why (missing textures / no visible change) instead of silently skipping the wrinkle window.",
         "Build progress window: press ESC to stop the build (works even when Maya has the focus); the window now says so, and shows that a long step may take a moment to stop.",

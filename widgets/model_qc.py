@@ -89,6 +89,22 @@ class ModelQCDialog(QtWidgets.QDialog):
         self.accept()
 
 
+_OPEN = []      # keeps the window alive; it is NOT modal, so Maya / KRT stay usable while it is open
+
+
 def show_model_qc(parent=None):
+    for d in list(_OPEN):
+        try:
+            if d.isVisible():
+                d.raise_(); d.activateWindow()
+                return d
+        except Exception:
+            pass
+        _OPEN.remove(d)
     dlg = ModelQCDialog(parent)
-    dlg.exec() if hasattr(dlg, "exec") else dlg.exec_()
+    dlg.setModal(False)
+    dlg.setAttribute(QtCore.Qt.WA_DeleteOnClose, True)
+    dlg.destroyed.connect(lambda *_: _OPEN.remove(dlg) if dlg in _OPEN else None)
+    _OPEN.append(dlg)
+    dlg.show()
+    return dlg

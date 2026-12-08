@@ -37,6 +37,8 @@ class SelectableMixin(object):
 
     def _border_css(self, default="#333"):
         """Border used by update_style(): thick light-blue when selected."""
+        if getattr(self, "_foreign_assets", None):
+            return "2px solid #ff3b30"          # path of another asset - always red
         if self.is_selected():
             return "2px solid " + self.SELECT_COLOR
         return "1px solid " + default

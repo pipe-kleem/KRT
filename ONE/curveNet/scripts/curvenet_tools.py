@@ -788,6 +788,15 @@ def install_menu():
                   command=lambda *_: _cn.merge_selected())
     cmds.menuItem(label="Delete Selected Points", command=lambda *_: _cn.net_delete_selected())
     cmds.menuItem(label="Smooth Selected Network", command=lambda *_: _cn.smooth_all())
+    cmds.menuItem(divider=True)
+    cmds.menuItem(label="Create Point Controls (move/rotate/scale gizmos)", command=lambda *_: _cn.create_point_controls())
+    cmds.menuItem(label="Remove Point Controls (keep pose)", command=lambda *_: _cn.remove_point_controls())
+    cmds.menuItem(divider=True)
+    cmds.menuItem(label="Bind To Joints (select joints, then VNcurveNet)", command=lambda *_: _cn.bind_to_joints())
+    cmds.menuItem(label="Create Joint-Bind Proxy (select VNcurveNet)", command=lambda *_: _cn.create_bind_proxy())
+    cmds.menuItem(label="Paint Joint Weights", command=lambda *_: _cn.paint_joint_weights())
+    cmds.menuItem(label="Done Painting", command=lambda *_: _cn.done_painting())
+    cmds.menuItem(label="Remove Joint-Bind Proxy (keep pose)", command=lambda *_: _cn.remove_bind_proxy())
     return menu
 
 

@@ -9,6 +9,7 @@ spline vertex. Splines are outputs of the node and feed the deformer.
     cn.edit_tool()                      # select / move points (like CVs)
 """
 import maya.cmds as cmds
+import maya.mel as mel
 import maya.api.OpenMaya as om2
 
 PLUGIN = "curveNet"
@@ -96,6 +97,192 @@ def toggle_break(node, anchor_id):
     finally:
         cmds.undoInfo(closeChunk=True)
     return anchor_id in ids
+
+
+BIND_PROXY_SUFFIX = "_bindProxy"
+
+
+def create_bind_proxy(node=None):
+    """Make a one-CV-per-point proxy curve that can be skinned to joints.
+    The points of the net then follow the skinned CVs; edits stay possible as an offset."""
+    node = net_of(node) if node else (selected_nets() or nets() or [None])[0]
+    if not node:
+        raise RuntimeError("Select a curveNet first")
+    pos = _read_points(node, "pos")
+    if len(pos) < 2:
+        raise RuntimeError("The curveNet needs at least 2 points")
+    xf = cmds.listRelatives(node, parent=True, fullPath=True)[0]
+    base = xf.split("|")[-1]
+    old = cmds.listConnections(node + ".bindCurve", source=True, destination=False, shapes=True) or []
+    if old:
+        raise RuntimeError("%s already has a bind proxy: %s" % (base, old[0]))
+    cmds.undoInfo(openChunk=True, chunkName="curveNetBindProxy")
+    try:
+        crv = cmds.curve(degree=1, point=[(p[0], p[1], p[2]) for p in pos], name=base + BIND_PROXY_SUFFIX)
+        shp = cmds.listRelatives(crv, shapes=True, fullPath=True)[0]
+        _set_points(node, "bindRest", [(p[0], p[1], p[2]) for p in pos])
+        # keep it internal: child of the net, hidden in the Outliner and in the viewport
+        crv = cmds.parent(crv, xf)[0]
+        crv = cmds.ls(crv, long=True)[0]
+        shp = cmds.listRelatives(crv, shapes=True, fullPath=True)[0]
+        cmds.setAttr(crv + ".hiddenInOutliner", True)
+        cmds.setAttr(shp + ".overrideEnabled", 1)
+        cmds.setAttr(shp + ".overrideVisibility", 0)
+        cmds.connectAttr(shp + ".worldSpace[0]", node + ".bindCurve", force=True)
+        cmds.select(crv, replace=True)
+    finally:
+        cmds.undoInfo(closeChunk=True)
+    return crv
+
+
+def bind_to_joints(joints=None, node=None):
+    """One click: select the joints and the VNcurveNet, run this. Creates the hidden proxy and skins it
+    to the joints; paint weights on the proxy curve like on any curve."""
+    sel = cmds.ls(sl=True, long=True) or []
+    joints = joints or cmds.ls(sel, type="joint", long=True)
+    if node is None:
+        netsel = [n for n in sel if net_of(n)]
+        node = net_of(netsel[0]) if netsel else None
+    if not node or not joints:
+        raise RuntimeError("Select the joints, then the VNcurveNet, then run Bind To Joints")
+    crv = create_bind_proxy(node)
+    cmds.skinCluster(joints, crv, toSelectedBones=True, name=crv.split("|")[-1] + "_skin")
+    cmds.select(crv, replace=True)
+    paint_joint_weights(node)
+    return crv
+
+
+def _ctrl_locators(node):
+    out = {}
+    for plug in cmds.listConnections(node + ".ctrlMatrix", plugs=True, source=True, destination=False) or []:
+        pass
+    for i in cmds.getAttr(node + ".ctrlMatrix", multiIndices=True) or []:
+        src = cmds.listConnections("%s.ctrlMatrix[%d]" % (node, i), source=True, destination=False) or []
+        if src:
+            out[i] = cmds.ls(src[0], long=True)[0]
+    return out
+
+
+def create_point_controls(node=None, ids=None):
+    """Give points a real Maya transform each (translate / rotate / scale channels, normal gizmos).
+    Child of the net, hidden in the Outliner, picked in the viewport like a locator."""
+    node = net_of(node) if node else (selected_nets() or nets() or [None])[0]
+    if not node:
+        raise RuntimeError("Select a VNcurveNet first")
+    pos = _read_points(node, "pos")
+    used = sorted({i for s in read_net(node)["splines"] for i in s["ids"]})
+    if ids is None:
+        ids = selected_anchor_ids(node) or used
+    ids = [i for i in ids if i in used and i < len(pos)]
+    have = _ctrl_locators(node)
+    xf = cmds.listRelatives(node, parent=True, fullPath=True)[0]
+    base = xf.split("|")[-1]
+    made = []
+    cmds.undoInfo(openChunk=True, chunkName="curveNetPointControls")
+    try:
+        for i in ids:
+            if i in have:
+                continue
+            loc = cmds.spaceLocator(name="%s_pt%d" % (base, i))[0]
+            loc = cmds.parent(loc, xf)[0]
+            loc = cmds.ls(loc, long=True)[0]
+            cmds.xform(loc, ws=True, translation=pos[i][:3])
+            shp = cmds.listRelatives(loc, shapes=True, fullPath=True)[0]
+            for ax in "XYZ":
+                cmds.setAttr("%s.localScale%s" % (shp, ax), 0.12)
+            cmds.setAttr(loc + ".hiddenInOutliner", True)
+            m = cmds.xform(loc, q=True, ws=True, matrix=True)
+            cmds.setAttr("%s.ctrlRest[%d]" % (node, i), m, type="matrix")
+            cmds.connectAttr(loc + ".worldMatrix[0]", "%s.ctrlMatrix[%d]" % (node, i), force=True)
+            made.append(loc)
+    finally:
+        cmds.undoInfo(closeChunk=True)
+    if made:
+        cmds.select(made, replace=True)
+    return made
+
+
+def remove_point_controls(node=None):
+    """Bake the controls' current pose into the points and delete the control transforms."""
+    node = net_of(node) if node else (selected_nets() or nets() or [None])[0]
+    if not node:
+        return
+    locs = _ctrl_locators(node)
+    if not locs:
+        return
+    cmds.undoInfo(openChunk=True, chunkName="curveNetRemoveControls")
+    try:
+        eff = [tuple(p[:3]) for p in _read_points(node, "effPos")]
+        effi = [tuple(p[:3]) for p in _read_points(node, "effTanIn")]
+        effo = [tuple(p[:3]) for p in _read_points(node, "effTanOut")]
+        for i, loc in locs.items():
+            cmds.disconnectAttr(loc + ".worldMatrix[0]", "%s.ctrlMatrix[%d]" % (node, i))
+            cmds.removeMultiInstance("%s.ctrlRest[%d]" % (node, i), b=True)
+        if eff:
+            _set_points(node, "pos", eff)
+            _set_points(node, "tanIn", effi)
+            _set_points(node, "tanOut", effo)
+        for loc in locs.values():
+            if cmds.objExists(loc):
+                cmds.delete(loc)
+    finally:
+        cmds.undoInfo(closeChunk=True)
+
+
+def _proxy_of(node):
+    src = cmds.listConnections(node + ".bindCurve", source=True, destination=False, shapes=True) or []
+    out = []
+    for s in src:
+        if cmds.nodeType(s) == "nurbsCurve":
+            out.append(cmds.listRelatives(s, parent=True, fullPath=True)[0])
+        else:
+            out.append(cmds.ls(s, long=True)[0])
+    return out
+
+
+def paint_joint_weights(node=None):
+    """Show the (normally invisible) proxy and open Paint Skin Weights on it."""
+    node = net_of(node) if node else (selected_nets() or nets() or [None])[0]
+    px = _proxy_of(node) if node else []
+    if not px:
+        raise RuntimeError("This VNcurveNet is not bound to joints yet (use Bind To Joints)")
+    shp = cmds.listRelatives(px[0], shapes=True, fullPath=True)[0]
+    cmds.setAttr(shp + ".overrideVisibility", 1)
+    cmds.select(px[0], replace=True)
+    mel.eval("ArtPaintSkinWeightsTool")
+
+
+def done_painting(node=None):
+    node = net_of(node) if node else (selected_nets() or nets() or [None])[0]
+    for px in (_proxy_of(node) if node else []):
+        shp = cmds.listRelatives(px, shapes=True, fullPath=True)[0]
+        cmds.setAttr(shp + ".overrideVisibility", 0)
+    if node:
+        cmds.setToolTo("selectSuperContext")
+        cmds.select(cmds.listRelatives(node, parent=True, fullPath=True), replace=True)
+
+
+def remove_bind_proxy(node=None):
+    node = net_of(node) if node else (selected_nets() or nets() or [None])[0]
+    if not node:
+        return
+    src = _proxy_of(node)
+    cmds.undoInfo(openChunk=True, chunkName="curveNetUnbind")
+    try:
+        # bake the current effective position into the stored points, then drop the proxy
+        eff = [(p[0], p[1], p[2]) for p in _read_points(node, "effPos")]
+        effi = [(p[0], p[1], p[2]) for p in _read_points(node, "effTanIn")]
+        effo = [(p[0], p[1], p[2]) for p in _read_points(node, "effTanOut")]
+        cmds.disconnectAttr(cmds.listConnections(node + ".bindCurve", plugs=True, source=True)[0], node + ".bindCurve")
+        if eff:
+            _set_points(node, "pos", eff)
+            _set_points(node, "tanIn", effi)
+            _set_points(node, "tanOut", effo)
+        for s in src:
+            if cmds.objExists(s):
+                cmds.delete(s)
+    finally:
+        cmds.undoInfo(closeChunk=True)
 
 
 def read_net(node):
@@ -236,21 +423,49 @@ def create_net(points_list, closed=True, name="VNcurveNet", smooth=True):
     return node
 
 
-def grid_net(mesh=None, radius=None, center=None, divisions=4, mid=0, name="VNcurveNet"):
-    """A cube-sphere grid: each cube face is divisions x divisions cells, wrapped onto the sphere.
-    Grid lines that cross share one point (junction); the 12 cube edges are splines too."""
+def _surface_projector(mesh):
+    """Closest-point-on-mesh function (world space) for any polygon mesh, e.g. a character."""
+    import maya.api.OpenMaya as om
+    sel = om.MSelectionList()
+    sel.add(mesh)
+    dag = sel.getDagPath(0)
+    dag.extendToShape()
+    fn = om.MFnMesh(dag)
+
+    def proj(p):
+        q = fn.getClosestPoint(om.MPoint(p[0], p[1], p[2]), om.MSpace.kWorld)[0]
+        return [q.x, q.y, q.z]
+    return proj
+
+
+def grid_net(mesh=None, radius=None, center=None, divisions=4, mid=None, name="VNcurveNet"):
+    """A cube-sphere grid: each cube face is divisions x divisions cells, wrapped around the object.
+    Grid lines that cross share one point (junction); the 12 cube edges are splines too.
+    With a mesh (any shape: sphere, character...) the grid is wrapped onto an ellipsoid fitted to the
+    mesh bounds and every point is then snapped to the closest point on the surface."""
     import math
     load_plugin()
+    radii = None
+    proj = None
     if mesh is not None:
         bb = cmds.exactWorldBoundingBox(mesh)
         center = center or [(bb[i] + bb[i + 3]) / 2.0 for i in range(3)]
-        radius = radius or max(bb[i + 3] - bb[i] for i in range(3)) / 2.0 * 1.01
+        radii = [max((bb[i + 3] - bb[i]) / 2.0 * 1.01, 1e-4) for i in range(3)]
+        if radius:
+            radii = [radius] * 3
+        proj = _surface_projector(mesh)
+        if mid is None:
+            mid = 2          # extra points per span so the curves follow the surface
     center = center or [0.0, 0.0, 0.0]
     radius = radius or 3.0
+    mid = mid or 0
     steps = [-1.0 + 2.0 * k / divisions for k in range(divisions + 1)]
 
     def world(p):
         l = math.sqrt(sum(c * c for c in p))
+        if radii is not None:
+            w = [center[k] + radii[k] * p[k] / l for k in range(3)]
+            return proj(w)
         return [center[k] + radius * p[k] / l for k in range(3)]
 
     net = {"pos": [], "splines": []}

@@ -18,6 +18,7 @@ import os
 import json
 import math
 import fnmatch
+import re
 
 import bpy
 from mathutils import Vector
@@ -49,9 +50,53 @@ def _match(obj, pattern):
     return fnmatch.fnmatch(obj.name.lower(), pattern)
 
 
+_LOD_RE = re.compile(r"lod_?(\d+)")
+
+
+def _lod_of(obj):
+    """LOD number from the name (lod_0, lod_1, lod2 ...); a mesh with no LOD in its name counts as 0."""
+    m = _LOD_RE.search(obj.name.lower())
+    return int(m.group(1)) if m else 0
+
+
+def _has_wrinkle(obj):
+    for slot in obj.material_slots:
+        mat = slot.material
+        if mat and mat.use_nodes:
+            for n in mat.node_tree.nodes:
+                if n.type == 'GROUP' and n.node_tree and 'wrinkle' in n.node_tree.name.lower():
+                    return True
+    return False
+
+
+_TARGET_CACHE = {}
+
+
+def _target_lod():
+    """The LOD the wrinkle check works on. Usually only ONE LOD of the body carries the wrinkle
+    shader, so that LOD is used (lowest number if several do). If none has it, the lowest LOD
+    of the body / face meshes. Works for lod_0, lod_1, lod_2 ... in any combination."""
+    key = len(bpy.data.objects)
+    if _TARGET_CACHE.get("k") == key:
+        return _TARGET_CACHE["v"]
+    meshes = [o for o in bpy.data.objects if o.type == 'MESH' and "ai_lod" not in o.name.lower()]
+    body = [o for o in meshes if _match(o, BODY_PATTERN)]
+    lods = [_lod_of(o) for o in body if _has_wrinkle(o)]
+    if not lods:
+        for pats in ((BODY_PATTERN,), FACE_PATTERNS):
+            lods = [_lod_of(o) for o in meshes if any(_match(o, p) for p in pats)]
+            if lods:
+                break
+    val = min(lods) if lods else 0
+    _TARGET_CACHE.update(k=key, v=val)
+    return val
+
+
 def _is_lod0(obj):
-    n = obj.name.lower()
-    return not any(t in n for t in SKIP_TOKENS)
+    """True for meshes of the LOD being checked (name kept for the existing callers)."""
+    if "ai_lod" in obj.name.lower():
+        return False
+    return _lod_of(obj) == _target_lod()
 
 
 def _face_objects():

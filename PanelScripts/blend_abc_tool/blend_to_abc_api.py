@@ -22,8 +22,17 @@ import shutil
 import tempfile
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
-if _HERE not in sys.path:
-    sys.path.insert(0, _HERE)
+# Always use the sibling modules of THIS folder first: a stale copy (older Maya session, moved/removed
+# KRT folder, another KRT install on sys.path) would otherwise be picked and then fail to find
+# blender_run.py next to it.
+if _HERE in sys.path:
+    sys.path.remove(_HERE)
+sys.path.insert(0, _HERE)
+for _m in ("maya_side", "maya_playblast_viewer"):
+    _mod = sys.modules.get(_m)
+    _mf = getattr(_mod, "__file__", None) if _mod else None
+    if _mod is not None and (not _mf or os.path.normcase(os.path.dirname(os.path.abspath(_mf))) != os.path.normcase(_HERE)):
+        del sys.modules[_m]
 
 import maya_side
 

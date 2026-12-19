@@ -48,6 +48,14 @@ class KRT_Tool(MayaQWidgetBaseMixin, QtWidgets.QDialog):
         self.apply_style()
         self.create_new_session()
 
+        # Chat (shared file on the pipeline share, notification in the top-left corner)
+        try:
+            from .utils.krt_chat import KrtChat
+            self.chat = KrtChat(self)
+        except Exception:
+            self.chat = None
+            traceback.print_exc()
+
         # Autosave background heartbeat
         self.autosave_timer = QtCore.QTimer(self)
         self.autosave_timer.timeout.connect(self.trigger_global_autosave)
@@ -87,6 +95,15 @@ class KRT_Tool(MayaQWidgetBaseMixin, QtWidgets.QDialog):
             self.autosave_timer.stop()
         if getattr(self, 'hang_watch', None) is not None:
             self.hang_watch.stop()
+        if getattr(self, 'chat', None) is not None:
+            self.chat.stop()
+        try:
+            for i in range(self.session_stack.count()):
+                bp = getattr(self.session_stack.widget(i), 'browser_page', None)
+                if bp is not None:
+                    bp.shutdown()
+        except Exception:
+            pass
         # Maya modelPanels are not Qt children - they outlive this window
         # unless explicitly deleted. See PBCameraViewWidget.stop().
         try:

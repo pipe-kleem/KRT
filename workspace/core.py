@@ -197,9 +197,10 @@ class SessionWorkspace(WorkspacePc2Mixin, WorkspaceLogsMixin, WorkspaceStatusMix
         self.btn_status = self.create_nav_btn("\U0001F4CA", "Rig & Model Status - all assets of a project")
         self.btn_logs = self.create_nav_btn("\U0001F4DC", "KRT Logs - what KRT is doing in the background (errors, delays)")
         self.btn_docs = self.create_nav_btn("📖", "Open Documentation")
+        self.btn_web = self.create_nav_btn("\U0001F310", "Web Browser - opens YouTube; tabs, search, like Chrome")
         self.btn_prof = self.create_nav_btn("👤", "User Profile Settings")
 
-        for b in [self.btn_file, self.btn_rig, self.btn_node, self.btn_scripts, self.btn_playblast, self.btn_status, self.btn_logs, self.btn_docs]: act_layout.addWidget(b)
+        for b in [self.btn_file, self.btn_rig, self.btn_node, self.btn_scripts, self.btn_playblast, self.btn_status, self.btn_logs, self.btn_docs, self.btn_web]: act_layout.addWidget(b)
         act_layout.addStretch(); act_layout.addWidget(self.btn_prof)
 
         # Stage 51: the sidebar (LOD MANAGER / SESSION GRAPH) collapses to
@@ -298,6 +299,9 @@ class SessionWorkspace(WorkspacePc2Mixin, WorkspaceLogsMixin, WorkspaceStatusMix
         self.workspace_stack.addWidget(self.page_playblast()) # 6
         self.workspace_stack.addWidget(self.page_status())    # 7
         self.workspace_stack.addWidget(self.page_logs())      # 8
+        from ..utils.krt_browser import KrtBrowser
+        self.browser_page = KrtBrowser()
+        self.workspace_stack.addWidget(self.browser_page)     # 9
 
         self.layout_main.addWidget(self.activity_bar)
         self.layout_main.addWidget(self.sidebar)
@@ -312,10 +316,27 @@ class SessionWorkspace(WorkspacePc2Mixin, WorkspaceLogsMixin, WorkspaceStatusMix
         self.btn_playblast.clicked.connect(lambda: self.switch_tab(6))
         self.btn_status.clicked.connect(lambda: self.switch_tab(7))
         self.btn_logs.clicked.connect(lambda: self.switch_tab(8))
+        self.btn_web.clicked.connect(lambda: self.switch_tab(9))
         
         self.switch_tab(1)
         self.create_lod_workspace("LOD0")
         self.setup_default_panels()
+
+    def set_rig_pass(self, n):
+        """1 = first pass rig (brown), 2 = second pass rig (dark green)."""
+        try:
+            n = 2 if int(n) == 2 else 1
+        except Exception:
+            n = 1
+        self.rig_pass = n
+        col = "#1f6b3a" if n == 2 else "#8b5a2b"
+        self.btn_rig_pass.setText(str(n))
+        self.btn_rig_pass.setToolTip("Rig pass: {} ({}). Click to switch to {}. Saved in the KRT json and "
+                                     "written on every mesh at publish.".format(
+                                         n, "second pass" if n == 2 else "first pass", 1 if n == 2 else 2))
+        self.btn_rig_pass.setStyleSheet(
+            "QPushButton {{ background: {}; color: white; border: 1px solid #2bb5a8; padding: 6px;"
+            " border-radius: 3px; font-weight: bold; }} QPushButton:hover {{ border-color: white; }}".format(col))
 
     def switch_tab(self, index):
         self.workspace_stack.setCurrentIndex(index)
@@ -341,6 +362,8 @@ class SessionWorkspace(WorkspacePc2Mixin, WorkspaceLogsMixin, WorkspaceStatusMix
             self.status_refresh()
         elif index == 8:
             self._logs_redraw()
+        elif index == 9:
+            self.browser_page.ensure_started()
 
     def toggle_autosave(self, state):
         self.session_manager.data["auto_save_enabled"] = state

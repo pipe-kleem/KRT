@@ -141,3 +141,40 @@ def celebrate(text="Hari Bol"):
         w.raise_()
     except Exception as e:
         print("[KRT] celebration skipped: %s" % e)
+
+
+_PATH_WINDOWS = []
+
+
+def show_published_path(path):
+    """Small window with the published rig path and a Copy button (to share with the animator). Never raises."""
+    try:
+        d = QtWidgets.QDialog(_maya_window())
+        d.setWindowTitle("Published rig - share with animator")
+        d.setWindowFlags(d.windowFlags() | QtCore.Qt.WindowStaysOnTopHint)
+        d.setMinimumWidth(620)
+        lay = QtWidgets.QVBoxLayout(d)
+        lay.addWidget(QtWidgets.QLabel("<b>Rig published.</b> Path for the animator:"))
+        row = QtWidgets.QHBoxLayout()
+        field = QtWidgets.QLineEdit(path)
+        field.setReadOnly(True)
+        field.setCursorPosition(0)
+        btn = QtWidgets.QPushButton("Copy path")
+
+        def _copy():
+            QtWidgets.QApplication.clipboard().setText(path)
+            btn.setText("Copied!")
+        btn.clicked.connect(_copy)
+        row.addWidget(field, 1)
+        row.addWidget(btn)
+        lay.addLayout(row)
+        close = QtWidgets.QPushButton("Close")
+        close.clicked.connect(d.close)
+        lay.addWidget(close, 0, QtCore.Qt.AlignRight)
+        _PATH_WINDOWS.append(d)
+        d.finished.connect(lambda *_: _PATH_WINDOWS.remove(d) if d in _PATH_WINDOWS else None)
+        d.show()
+        d.raise_()
+    except Exception as e:
+        print("[KRT] published-path window skipped: %s" % e)
+

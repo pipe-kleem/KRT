@@ -892,6 +892,13 @@ class AyonPublishDialog(QtWidgets.QDialog):
                 celebrate.celebrate()
             except Exception:
                 pass
+            try:
+                rig_path = getattr(self, "last_rig_path", "")
+                if rig_path:
+                    from ..utils import celebrate as _cel
+                    _cel.show_published_path(rig_path)
+            except Exception:
+                pass
         else:
             err = f"[AYON PUBLISH] Failed: {', '.join(failed)}. Check Script Editor."
             print(err)
@@ -985,6 +992,7 @@ class AyonPublishDialog(QtWidgets.QDialog):
                 ctx, self.DEFAULT_RIG_TYPE, prod_name, ver_num
             )
             dest = self._copy_file(ma_path, server_dir)
+            self.last_rig_path = str(dest or "").replace("\\", "/")
 
             self._patch_version_attribs(
                 project_name, ver_id, self.DEFAULT_RIG_TYPE, ctx["comment"], ma_path

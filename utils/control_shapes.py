@@ -3,9 +3,38 @@ from ._shared import *
 from .paths import get_versioned_path
 
 
+def split_patterns(text):
+    """'*ctl, *ctrl *shape;ctl_*' -> ['*ctl', '*ctrl', '*shape', 'ctl_*'] (comma / semicolon / space separated)."""
+    import re as _re
+    out = []
+    for p in _re.split(r"[,;\s]+", text or ""):
+        p = p.strip()
+        if p and p not in out:
+            out.append(p)
+    return out
+
+
+def find_controls_by_patterns(text):
+    """Transforms matching ANY of the patterns. A pattern that hits a shape node (e.g. '*Shape') gives its transform."""
+    nodes = []
+    for pat in split_patterns(text):
+        nodes.extend(cmds.ls(pat, long=True) or [])
+    found, seen = [], set()
+    for n in nodes:
+        if cmds.nodeType(n) != "transform":
+            par = cmds.listRelatives(n, parent=True, fullPath=True) or []
+            if not par or cmds.nodeType(par[0]) != "transform":
+                continue
+            n = par[0]
+        if n not in seen:
+            seen.add(n)
+            found.append(n)
+    return found
+
+
 def export_control_shapes(file_path, controls=None, search_pattern=None):
     if search_pattern:
-        found_controls = cmds.ls(search_pattern, type="transform")
+        found_controls = find_controls_by_patterns(search_pattern)
         if not found_controls:
             cmds.warning("No controls found matching pattern: {}".format(search_pattern))
             return False

@@ -357,6 +357,9 @@ class SortablePanel(CollapseMixin, SelectableMixin, CacheMixin, QtWidgets.QFrame
             shape_ext_layout.setContentsMargins(25, 0, 0, 0)
             shape_ext_layout.addWidget(QtWidgets.QLabel("Pattern:"))
             self.pattern_field = QtWidgets.QLineEdit("*ctl")
+            self.pattern_field.setPlaceholderText("*ctl, *ctrl, *shape ...")
+            self.pattern_field.setToolTip("Which nodes are saved. Several patterns allowed, separated by comma, "
+                                          "semicolon or space: *ctl, *ctrl, *shape   (saved in the JSON as typed)")
             shape_ext_layout.addWidget(self.pattern_field)
             main_layout.addLayout(shape_ext_layout)
 
@@ -2596,6 +2599,19 @@ class SortablePanel(CollapseMixin, SelectableMixin, CacheMixin, QtWidgets.QFrame
             a_load = menu.addAction("📂 Load hand rig .ma")
             a_rem = menu.addAction("❌ Clear (use the default hand rig)")
 
+        # Any panel whose field points at an existing .json / .jskin file (KRT json, skin, shapes, data ...):
+        # open that file in VS Code (falls back to KRT's simple editor when VS Code is not installed).
+        a_edit_data, _data_path = None, ""
+        if self.p_type not in ("SCRIPT", "GLOBAL_SCRIPT", "NOTE"):
+            try:
+                _data_path = self.path()
+                if (_data_path and len(_data_path) < 520 and os.path.isfile(_data_path)
+                        and os.path.splitext(_data_path)[1].lower() in (".json", ".jskin")):
+                    menu.addSeparator()
+                    a_edit_data = menu.addAction("Edit code in VS Code (%s)" % os.path.basename(_data_path))
+            except Exception:
+                a_edit_data = None
+
         a_note_text_color = a_note_bg_color = a_note_size = None
         if self.p_type == "NOTE":
             a_note_text_color = menu.addAction("🎨 Change Note Text Color")
@@ -2632,6 +2648,8 @@ class SortablePanel(CollapseMixin, SelectableMixin, CacheMixin, QtWidgets.QFrame
                 # Stage 17: falls back to KRT's own simple editor if VS Code
                 # isn't found, instead of just erroring.
                 self.workspace.open_script_externally(path)
+        elif a_edit_data is not None and action == a_edit_data:
+            self.workspace.open_script_externally(_data_path)
         elif action == a_load: self.browse_file()
         elif action is not None and action == a_cc_save: self._cc_save_overwrite()
         elif action == a_dup: self.workspace.duplicate_panel(self)

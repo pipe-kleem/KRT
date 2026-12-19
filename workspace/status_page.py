@@ -250,6 +250,11 @@ class WorkspaceStatusMixin(object):
         btn_sheet.setToolTip("Make the tracker sheet (CH / DRAFT 1 / DRAFT 2 / HAIR-CLOTH / Ready for RIG / RIG STATUS ...) from the rows shown, then open Google Sheets to import it")
         btn_sheet.setFixedHeight(28)
         bar.addWidget(btn_sheet)
+        btn_check = QtWidgets.QPushButton("Check")
+        btn_check.setToolTip("Read only: compare the Model / CC versions in the newest rigMain publish comment (AYON) "
+                             "with the versions this table shows. Opens its own window; the table is not changed.")
+        btn_check.setFixedHeight(28)
+        bar.addWidget(btn_check)
         btn_refresh = QtWidgets.QPushButton("Refresh")
         btn_refresh.setToolTip("Re-scan the project folders now")
         btn_refresh.setFixedHeight(28)
@@ -336,6 +341,7 @@ class WorkspaceStatusMixin(object):
         self.status_to.dateChanged.connect(lambda *_: self._status_render())
         btn_refresh.clicked.connect(lambda *_: self.status_refresh())
         btn_copy.clicked.connect(self._status_copy_all)
+        btn_check.clicked.connect(self._status_check_comments)
         btn_iso.clicked.connect(self._status_isolate_selected)
         btn_sheet.clicked.connect(self._status_google_sheet)
         self.status_asof.toggled.connect(self._status_asof_changed)
@@ -356,6 +362,10 @@ class WorkspaceStatusMixin(object):
         except OSError:
             pass
         self.status_project.blockSignals(False)
+
+    def _status_check_comments(self):
+        from ..utils import status_check
+        status_check.run_check(self, list(getattr(self, "_status_shown", []) or []), _ver)
 
     def _status_asof_changed(self, *_):
         self.status_asof_date.setVisible(self.status_asof.isChecked())

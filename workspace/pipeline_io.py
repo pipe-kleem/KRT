@@ -11,6 +11,7 @@ class WorkspacePipelineIoMixin(object):
         pipeline_data = {"lods": []}
         if hasattr(self, 'edit_rig_name'): pipeline_data["rig_name"] = self.edit_rig_name.text().strip()
         pipeline_data["comment"] = getattr(self, 'pipeline_comment', "")
+        pipeline_data["rig_pass"] = getattr(self, "rig_pass", 1)
         pipeline_data["root_path"] = self.rig_root()   # Stage 41
         # Stage 51: remember whether the LOD Manager sidebar was folded away.
         pipeline_data["sidebar_collapsed"] = self.sidebar_is_collapsed()
@@ -216,6 +217,7 @@ class WorkspacePipelineIoMixin(object):
             with open(file_path, 'r') as f: data = json.load(f)
             if "rig_name" in data and hasattr(self, 'edit_rig_name'): self.edit_rig_name.setText(data["rig_name"])
             self.pipeline_comment = data.get("comment", "")
+            if hasattr(self, "set_rig_pass"): self.set_rig_pass(data.get("rig_pass", 1))
             self.refresh_comment_view()
             # Stage 41: root first, so relative paths in the panels below
             # resolve from the moment they appear. Existing paths are NOT

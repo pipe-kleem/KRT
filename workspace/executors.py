@@ -274,6 +274,14 @@ class WorkspaceExecutorsMixin(object):
 
             # Part 2: Parse and Sort LODs
             deleted_count = 0
+            # A model published without any LOD naming (no *_lod_N in the mesh names - e.g. a prop whose Blender
+            # collection is just "Collection") has nothing to sort on: no LOD group is made, the meshes go straight
+            # under <asset>/<asset>_geo.
+            _lod_re = re.compile(r"(\d+)_lod|_lod_(\d+)|ai_lod", re.I)
+            _kids = [c.split("|")[-1] for c in (cmds.listRelatives(top_grp, c=True, type="transform", f=True) or [])
+                     if c.split("|")[-1] != geo_grp_name]
+            _kids = [k for k in _kids if exclude_meshes is None or k in moved_short]
+            default_lod0 = bool(_kids) and not any(_lod_re.search(k) for k in _kids)
             for mesh in cmds.listRelatives(top_grp, c=True, type="transform", f=True) or []:
                 short_name = mesh.split("|")[-1]
                 if short_name == geo_grp_name or not cmds.objExists(mesh):
@@ -294,6 +302,12 @@ class WorkspaceExecutorsMixin(object):
                     lod_name = "{}_lod_{}".format(asset_name, idx)
                 elif re.search(r"ai_lod", short_name, re.I):
                     lod_name = "{}_ai_lod".format(asset_name)
+                elif default_lod0:
+                    try:
+                        cmds.parent(mesh, geo_grp)          # no LOD in the name: only asset + asset_geo
+                    except Exception as e:
+                        cmds.warning("[KRT] Could not parent {}: {}".format(short_name, e))
+                    continue
                 else:
                     continue
 
@@ -334,6 +348,7 @@ class WorkspaceExecutorsMixin(object):
         any '*_geo' group (empty values are skipped). Returns the number of mesh transforms updated."""
         attrs = [("model_version", "Model Version", str(model_version or "")),
                  ("cc_model_version", "CC Model Version", str(cc_model_version or ""))]
+        attrs.append(("rig_pass", "Rig Pass", str(getattr(self, "rig_pass", 1))))
         attrs = [a for a in attrs if a[2]]
         if not attrs:
             cmds.warning("[KRT] Model versions: no Blender / CC version found in the panels - nothing written.")
@@ -358,17 +373,17 @@ class WorkspaceExecutorsMixin(object):
                     cmds.setAttr(plug, value, type="string")
                 except Exception as e:
                     cmds.warning("[KRT] Model versions: could not set {} on {}: {}".format(long_name, node, e))
-        cmds.warning("[KRT] Model versions written on {} mesh(es): model={} cc={}".format(
-            len(nodes), model_version or "-", cc_model_version or "-"))
+        cmds.warning("[KRT] Model versions written on {} mesh(es): model={} cc={} rig_pass={}".format(
+            len(nodes), model_version or "-", cc_model_version or "-", getattr(self, "rig_pass", 1)))
         return len(nodes)
 
-    @staticmethod
-    def model_versions_comment(model_version, cc_model_version):
+    def model_versions_comment(self, model_version, cc_model_version):
         parts = []
         if model_version:
             parts.append("Model " + model_version)
         if cc_model_version:
             parts.append("CC " + cc_model_version)
+        parts.append("Rig Pass " + str(getattr(self, "rig_pass", 1)))
         return " | ".join(parts)
 
     def delete_by_name_logic(self, names_text):

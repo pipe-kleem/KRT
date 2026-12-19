@@ -48,6 +48,8 @@ def _run_installer():
     # and git objects are read-only, which used to abort the whole install with
     # "Permission denied". The copy is done file-by-file and is tolerant of any
     # single locked file so a leftover read-only tree can never block an update.
+    verify = None
+    import_ok = None            # (loaded_from, version) once the import test passed
     try:
         src_path = os.path.normcase(os.path.normpath(package_src))
         dst_path = os.path.normcase(os.path.normpath(install_dest))
@@ -69,6 +71,7 @@ def _run_installer():
             if skipped:
                 msg += f"; {skipped} locked file(s) skipped (safe to ignore)"
             cmds.warning(msg)
+            verify = _verify_install(package_src, install_dest)
         else:
             cmds.warning("[KRT] Running directly from scripts folder. Skipping copy.")
     except Exception as e:
@@ -99,6 +102,7 @@ def _run_installer():
         else:
             cmds.warning(f"[KRT] Package imported successfully from {loaded_from} "
                          f"(version {getattr(pkg, '__version__', '?')})")
+        import_ok = (loaded_from, str(getattr(pkg, '__version__', '?')))
     except Exception as e:
         cmds.error(f"[KRT] Import test failed: {e}")
         return
@@ -128,11 +132,19 @@ def _run_installer():
     _install_startup_hook(user_scripts)
 
     # ── 8. Offer to launch now ───────────────────────────────────────────────
+    report_ok, report_lines = _final_report(package_src, install_dest, src_version, verify, import_ok)
+    for _ln in report_lines:
+        print(_ln)
+    cmds.warning("[KRT] INSTALL " + ("VERIFIED - everything installed properly." if report_ok
+                                    else "PROBLEM - read the [KRT] INSTALL CHECK lines in the Script Editor."))
+
     choice = cmds.confirmDialog(
         title="KRT — Installed!",
         message=(
             "✅  Installation complete!\n\n"
             f"Package location:\n{install_dest}\n\n"
+            + ("Check: every file verified - installed properly.\n\n" if report_ok
+               else "WARNING: the install check found a problem - see the Script Editor.\n\n") +
             "Added: a 'KRT' shelf button and a 'KRT' menu in the top menu bar\n"
             "(the menu is rebuilt automatically on Maya startup).\n\n"
             "Launch the tool now?"
@@ -194,6 +206,79 @@ def _safe_copy_tree(src, dst):
             except Exception:
                 skipped += 1
     return copied, skipped
+
+
+def _iter_package_files(src):
+    """(relative_path, absolute_path) of every file the installer is supposed to copy (same filters as the copy)."""
+    import os
+    for dirpath, dirnames, filenames in os.walk(src):
+        dirnames[:] = [d for d in dirnames if d not in _SKIP_DIRS]
+        for name in filenames:
+            ext = os.path.splitext(name)[1].lower()
+            if ext in _SKIP_FILE_EXT or name in _SKIP_FILE_NAMES or name.endswith(".tmp"):
+                continue
+            ap = os.path.join(dirpath, name)
+            yield os.path.relpath(ap, src).replace("\\", "/"), ap
+
+
+def _verify_install(src, dst):
+    """Compare the source package with what is now installed: every file must exist with the same size, and
+    text/script files (.py .mel .json .txt ...) must be byte-identical. Returns a dict with the findings."""
+    import os
+    res = {"checked": 0, "missing": [], "different": [], "same": 0}
+    text_ext = {".py", ".mel", ".json", ".txt", ".jskin", ".cfg", ".ini", ".html", ".css", ".qss"}
+    for rel, ap in _iter_package_files(src):
+        res["checked"] += 1
+        dp = os.path.join(dst, rel)
+        if not os.path.isfile(dp):
+            res["missing"].append(rel)
+            continue
+        try:
+            if os.path.getsize(ap) != os.path.getsize(dp):
+                res["different"].append(rel)
+                continue
+            if os.path.splitext(rel)[1].lower() in text_ext:
+                with open(ap, "rb") as a, open(dp, "rb") as b:
+                    if a.read() != b.read():
+                        res["different"].append(rel)
+                        continue
+            res["same"] += 1
+        except Exception:
+            res["different"].append(rel)
+    return res
+
+
+def _final_report(src, dst, src_version, verify, import_ok):
+    """(ok, [lines]) - the summary printed at the very end of the install."""
+    import os
+    L = ["", "[KRT] ============ INSTALL CHECK ============",
+         "[KRT] Source    : %s  (version %s)" % (src, src_version),
+         "[KRT] Installed : %s" % dst]
+    ok = True
+    if verify is None:
+        L.append("[KRT] Files     : not compared (KRT is running directly from the scripts folder)")
+    else:
+        L.append("[KRT] Files     : %d checked | %d identical | %d missing | %d different"
+                 % (verify["checked"], verify["same"], len(verify["missing"]), len(verify["different"])))
+        for tag, key in (("MISSING  ", "missing"), ("DIFFERENT", "different")):
+            for rel in verify[key][:15]:
+                L.append("[KRT]   %s %s" % (tag, rel))
+            if len(verify[key]) > 15:
+                L.append("[KRT]   ... and %d more %s" % (len(verify[key]) - 15, key))
+        if verify["missing"] or verify["different"] or verify["checked"] == 0:
+            ok = False
+    if import_ok is None:
+        L.append("[KRT] Import    : NOT loaded from the fresh install (another KRT folder is earlier on sys.path)")
+        ok = False
+    else:
+        same_ver = import_ok[1] == str(src_version)
+        L.append("[KRT] Import    : OK from %s, version %s%s" % (import_ok[0], import_ok[1],
+                                                                  "" if same_ver else "  <-- DIFFERENT from the source version"))
+        if not same_ver:
+            ok = False
+    L.append("[KRT] RESULT    : " + ("EVERYTHING INSTALLED PROPERLY" if ok else "PROBLEM FOUND - see the lines above"))
+    L.append("[KRT] ========================================")
+    return ok, L
 
 
 def _read_source_version(src):

@@ -210,7 +210,7 @@ organize_rig_sets()
         ("CUSTOM SCRIPT",        "SCRIPT",        PARENT_RIG_CODE,                   True),
         ("Display Switch",       "SCRIPT",        DISPLAY_SWITCH_CODE,               True),
         ("Rig Sets",             "SCRIPT",        RIG_SETS_CODE,                     True),
-        ("PUBLISH PATH",         "PUBLISH",       ".",                               True),
+        ("PUBLISH PATH",         "PUBLISH",       "rig",                             True),   # <Rig Root>/rig = the rig folder (KRT JSONs + rigs)
     ]
 
     # Stage 56: project types. A CHARACTER starts as the prop stack plus the

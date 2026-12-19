@@ -207,6 +207,15 @@ class WorkspacePagesMixin(object):
         self.btn_ver_status.customContextMenuRequested.connect(self.show_versions_report)
         self.btn_ver_status.clicked.connect(self.update_all_to_latest)
         header_layout.addWidget(self.btn_ver_status)
+
+        # Rig pass: 1 = first pass (brown), 2 = second pass (dark green). Click toggles.
+        # Saved in the KRT json and written on every mesh at publish (attribute "rig_pass").
+        self.rig_pass = 1
+        self.btn_rig_pass = QtWidgets.QPushButton("1")
+        self.btn_rig_pass.setFixedWidth(28)
+        self.btn_rig_pass.clicked.connect(lambda: self.set_rig_pass(2 if self.rig_pass == 1 else 1))
+        header_layout.addWidget(self.btn_rig_pass)
+        self.set_rig_pass(1)
         self._ver_badge_timer = QtCore.QTimer(self)
         self._ver_badge_timer.setInterval(4000)
         self._ver_badge_timer.timeout.connect(self.refresh_versions_badge)
@@ -901,9 +910,14 @@ class WorkspacePagesMixin(object):
 
     def page_profile(self):
         page = QtWidgets.QWidget()
-        layout = QtWidgets.QVBoxLayout(page)
+        outer = QtWidgets.QHBoxLayout(page)           # notes on the left, KRT chat on the right
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.setSpacing(0)
+        left = QtWidgets.QWidget()
+        layout = QtWidgets.QVBoxLayout(left)
         layout.setContentsMargins(20, 20, 20, 20)
         layout.setSpacing(10)
+        outer.addWidget(left, 1)
 
         header = QtWidgets.QLabel("<b>USER PROFILE</b>")
         header.setStyleSheet("font-size: 16px; color: #2bb5a8;")
@@ -938,6 +952,11 @@ class WorkspacePagesMixin(object):
         self._notes_save_timer.timeout.connect(self.save_user_notes)
         self.notes_edit.textChanged.connect(self.on_notes_changed)
 
+        try:
+            from ..utils.krt_chat import ChatHost
+            outer.addWidget(ChatHost(self.main_window), 0, QtCore.Qt.AlignTop)
+        except Exception:
+            pass
         return page
 
     def on_notes_changed(self):

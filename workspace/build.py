@@ -414,6 +414,11 @@ class WorkspaceBuildMixin(object):
                 cmds.warning("[KRT] Deformer order fixed (skinCluster > deltaMush > blendShape) on {} mesh(es).".format(n))
             except Exception as e:
                 cmds.warning("[KRT] Deformer ordering skipped: {}".format(e))
+            # Stamp the rig pass (1 / 2) on every mesh inside *_geo (attribute "rig_pass").
+            try:
+                self.set_model_versions_logic("", "")
+            except Exception as e:
+                cmds.warning("[KRT] rig_pass attribute skipped: {}".format(e))
 
         return build_ok
 

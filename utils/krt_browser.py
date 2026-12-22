@@ -86,12 +86,13 @@ class KrtBrowser(QtWidgets.QWidget):
         self.btn_fwd = self._tool("\u25B6", "Forward", lambda: self.view().forward())
         self.btn_reload = self._tool("\u21BB", "Reload", lambda: self.view().reload())
         self.btn_home = self._tool("\u2302", "Home (YouTube)", lambda: self.view().setUrl(QtCore.QUrl(HOME_URL)))
+        self.btn_newtab = self._tool("+", "New tab (Ctrl+T)", lambda: self.new_tab(HOME_URL))
         self.address = QtWidgets.QLineEdit()
         self.address.setPlaceholderText("Search or type a web address")
         self.address.returnPressed.connect(self._go)
         self.btn_ext = self._tool("\u2197", "Open this page in the system browser",
                                   lambda: webbrowser.open(self.view().url().toString()))
-        for w in (self.btn_back, self.btn_fwd, self.btn_reload, self.btn_home):
+        for w in (self.btn_back, self.btn_fwd, self.btn_reload, self.btn_home, self.btn_newtab):
             bar.addWidget(w)
         bar.addWidget(self.address, 1)
         bar.addWidget(self.btn_ext)
@@ -101,14 +102,28 @@ class KrtBrowser(QtWidgets.QWidget):
         self.tabs.setTabsClosable(True)
         self.tabs.setMovable(True)
         self.tabs.setDocumentMode(True)
+        self.tabs.tabBar().setExpanding(False)
+        self.tabs.tabBar().setElideMode(QtCore.Qt.ElideRight)
+        self.tabs.tabBar().setMinimumHeight(28)
+        self.tabs.tabBar().setTabsClosable(True)
+        self.tabs.tabBar().setMouseTracking(True)
         self.tabs.tabCloseRequested.connect(self._close_tab)
         self.tabs.currentChanged.connect(self._current_changed)
         plus = QtWidgets.QToolButton()
         plus.setText("+")
         plus.setToolTip("New tab")
         plus.clicked.connect(lambda: self.new_tab(HOME_URL))
-        self.tabs.setCornerWidget(plus, QtCore.Qt.TopLeftCorner)
+        self.tabs.setCornerWidget(plus, QtCore.Qt.TopRightCorner)
         lay.addWidget(self.tabs, 1)
+        # Chrome-style shortcuts (only while the browser page is in focus)
+        for keys, fn in (("Ctrl+T", lambda: self.new_tab(HOME_URL)),
+                         ("Ctrl+W", lambda: self._close_tab(self.tabs.currentIndex())),
+                         ("Ctrl+L", lambda: (self.address.setFocus(), self.address.selectAll())),
+                         ("Ctrl+Tab", lambda: self.tabs.setCurrentIndex((self.tabs.currentIndex() + 1) % max(1, self.tabs.count())))):
+            sc = QtGui.QShortcut(QtGui.QKeySequence(keys), self) if hasattr(QtGui, "QShortcut") else \
+                QtWidgets.QShortcut(QtGui.QKeySequence(keys), self)
+            sc.setContext(QtCore.Qt.WidgetWithChildrenShortcut)
+            sc.activated.connect(fn)
 
     # -- helpers ---------------------------------------------------------
     def _tool(self, text, tip, fn):

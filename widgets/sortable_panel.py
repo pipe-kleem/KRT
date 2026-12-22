@@ -361,6 +361,10 @@ class SortablePanel(CollapseMixin, SelectableMixin, CacheMixin, QtWidgets.QFrame
             self.pattern_field.setToolTip("Which nodes are saved. Several patterns allowed, separated by comma, "
                                           "semicolon or space: *ctl, *ctrl, *shape   (saved in the JSON as typed)")
             shape_ext_layout.addWidget(self.pattern_field)
+            btn_select_shapes = QtWidgets.QPushButton("🎯 Select")
+            btn_select_shapes.setToolTip("Select in the viewport the controls matching the pattern(s) in this field.")
+            btn_select_shapes.clicked.connect(self.select_shape_controls)
+            shape_ext_layout.addWidget(btn_select_shapes)
             main_layout.addLayout(shape_ext_layout)
 
         if p_type == "MATERIAL":
@@ -1530,6 +1534,8 @@ class SortablePanel(CollapseMixin, SelectableMixin, CacheMixin, QtWidgets.QFrame
         return {}
 
     def apply_extra_data(self, data):
+        if self.p_type == "SHAPES" and data.get("pattern"):
+            self.pattern_field.setText(data["pattern"])      # was saved but never restored on load
         if self.p_type == "CC_IMPORT":
             if data.get("cc_version"): self.cc_version_field.setText(data["cc_version"])
             if data.get("cc_tex_dir"): self.cc_tex_field.setText(self.workspace.relativize_path(data["cc_tex_dir"]))
@@ -1752,6 +1758,16 @@ class SortablePanel(CollapseMixin, SelectableMixin, CacheMixin, QtWidgets.QFrame
         sel = cmds.ls(sl=True)
         if sel: self.mesh_field.setText(",".join(sel))
         else: cmds.warning("Nothing selected.")
+
+    def select_shape_controls(self):
+        """Control Shapes panel: select the controls the Pattern field matches (what Save would export)."""
+        from ..utils.control_shapes import find_controls_by_patterns
+        found = find_controls_by_patterns(self.pattern_field.text())
+        if not found:
+            cmds.warning("[KRT] No controls match the pattern: {}".format(self.pattern_field.text()))
+            return
+        cmds.select(found, replace=True)
+        cmds.warning("[KRT] Selected {} control(s) matching: {}".format(len(found), self.pattern_field.text()))
 
     def select_skin_meshes(self):
         """Select the meshes listed in the Meshes field in the viewport."""

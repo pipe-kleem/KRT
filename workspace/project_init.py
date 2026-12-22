@@ -339,7 +339,11 @@ organize_rig_sets()
         if hasattr(self, "edit_rig_name") and not self.edit_rig_name.text().strip().startswith(rig_name):
             self.edit_rig_name.setText("{}_rig".format(rig_name))
 
-        if make_panels:
+        if make_panels and getattr(self, "session_path", ""):
+            # A KRT json is open: keep ITS panels (do not swap them for the default stack).
+            cmds.warning("[KRT] Initialize Project: '{}' is open - its panels were kept (default panels not created).".format(
+                os.path.basename(self.session_path)))
+        elif make_panels:
             self._create_default_project_panels(rig_name=rig_name, rig_type=rig_type)
         self._refresh_path_mode_button()
 

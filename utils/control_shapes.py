@@ -16,9 +16,18 @@ def split_patterns(text):
 
 def find_controls_by_patterns(text):
     """Transforms matching ANY of the patterns. A pattern that hits a shape node (e.g. '*Shape') gives its transform."""
+    import fnmatch
+    pats = split_patterns(text)
     nodes = []
-    for pat in split_patterns(text):
+    for pat in pats:
         nodes.extend(cmds.ls(pat, long=True) or [])
+    # Maya's ls is case-sensitive ('Ctrl' would miss 'ctrl'): also match ignoring case, with or without namespace.
+    low = [p.lower() for p in pats]
+    for n in cmds.ls(dag=True, long=True) or []:
+        short = n.rsplit("|", 1)[-1].lower()
+        bare = short.rsplit(":", 1)[-1]
+        if any(fnmatch.fnmatchcase(short, p) or fnmatch.fnmatchcase(bare, p) for p in low):
+            nodes.append(n)
     found, seen = [], set()
     for n in nodes:
         if cmds.nodeType(n) != "transform":

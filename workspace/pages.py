@@ -208,12 +208,12 @@ class WorkspacePagesMixin(object):
         self.btn_ver_status.clicked.connect(self.update_all_to_latest)
         header_layout.addWidget(self.btn_ver_status)
 
-        # Rig pass: 1 = first pass (brown), 2 = second pass (dark green). Click toggles.
+        # Rig pass: 1 = first (brown), 2 = second (dark green), 3 = third (dark blue). Click cycles 1 > 2 > 3 > 1.
         # Saved in the KRT json and written on every mesh at publish (attribute "rig_pass").
         self.rig_pass = 1
         self.btn_rig_pass = QtWidgets.QPushButton("1")
         self.btn_rig_pass.setFixedWidth(28)
-        self.btn_rig_pass.clicked.connect(lambda: self.set_rig_pass(2 if self.rig_pass == 1 else 1))
+        self.btn_rig_pass.clicked.connect(lambda: self.set_rig_pass(self.rig_pass % 3 + 1))
         header_layout.addWidget(self.btn_rig_pass)
         self.set_rig_pass(1)
         self._ver_badge_timer = QtCore.QTimer(self)

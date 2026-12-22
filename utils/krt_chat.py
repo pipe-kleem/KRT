@@ -31,7 +31,8 @@ BEAT_EVERY = 8            # presence heartbeat every N polls (~24 s)
 ONLINE_SECS = 70          # seen within this many seconds = online
 HISTORY_LINES = 1500      # only the newest lines are loaded
 EVERYONE = "*"
-TTL_SECS = 600            # a message lives 10 minutes, then it is gone (screen AND file) - no history kept
+TTL_SECS = 600            # a message nobody has read is removed after 10 minutes (screen AND file)
+SEEN_SECS = 60            # once somebody has READ a message it is removed 1 minute later (screen AND file)
 PRUNE_EVERY = 20          # polls between clean-ups of the file (~60 s)
 
 
@@ -87,6 +88,7 @@ class ChatStore(object):
         self.pres = os.path.join(folder, "presence")
         self.me = my_name()
         self.offset = 0
+        self.seen_at = {}          # message id -> time somebody first read it
 
     def available(self):
         return os.path.isdir(self.folder)
@@ -95,14 +97,48 @@ class ChatStore(object):
     def load_history(self):
         """Newest HISTORY_LINES messages; remembers the end of the file for poll()."""
         self.offset = 0
+        self.seen_at = {}
         if not os.path.isfile(self.path):
             return []
         with open(self.path, "rb") as f:
             data = f.read()
         end = data.rfind(b"\n") + 1            # ignore a half-written last line
         self.offset = end
-        lines = data[:end].splitlines()[-HISTORY_LINES:]
-        return [m for m in (self._parse(x) for x in lines) if m and time.time() - float(m.get("t", 0)) < TTL_SECS]
+        lines = data[:end].splitlines()
+        msgs = self._ingest(lines)[-HISTORY_LINES:]
+        return [m for m in msgs if self.alive(m)]
+
+    def _ingest(self, raws):
+        """Decode lines: 'read' receipts update self.seen_at, real messages are returned."""
+        out = []
+        for x in raws:
+            m = unseal(x)
+            if not isinstance(m, dict):
+                continue
+            if m.get("seen"):
+                t = float(m.get("t", 0))
+                ref = m["seen"]
+                if ref not in self.seen_at or t < self.seen_at[ref]:
+                    self.seen_at[ref] = t
+            elif m.get("text") and m.get("from"):
+                out.append(m)
+        return out
+
+    def alive(self, m, now=None):
+        """False once the message is older than TTL_SECS, or SEEN_SECS after somebody read it."""
+        now = now or time.time()
+        if now - float(m.get("t", 0)) >= TTL_SECS:
+            return False
+        r = self.seen_at.get(m.get("id"))
+        return r is None or now - r < SEEN_SECS
+
+    def send_receipt(self, ref):
+        """Tell everybody this message has been read (starts its 1-minute countdown)."""
+        os.makedirs(self.folder, exist_ok=True)
+        t = time.time()
+        self.seen_at.setdefault(ref, t)
+        with open(self.path, "ab") as f:
+            f.write(seal({"seen": ref, "t": t, "by": self.me}) + b"\n")
 
     def poll(self):
         """New messages since the last call ([] when none / drive not reachable)."""
@@ -120,7 +156,7 @@ class ChatStore(object):
         if end <= 0:
             return []
         self.offset += end
-        return [m for m in (self._parse(x) for x in data[:end].splitlines()) if m]
+        return self._ingest(data[:end].splitlines())
 
     def prune(self):
         """Remove the expired messages (older than TTL_SECS) from the file itself.
@@ -133,10 +169,22 @@ class ChatStore(object):
         end = data.rfind(b"\n") + 1
         now = time.time()
         lines = [x for x in data[:end].split(b"\n") if x.strip()]
-        keep = []
-        for x in lines:
-            m = unseal(x)
-            if m and now - float(m.get("t", 0)) < TTL_SECS:
+        parsed = [(x, unseal(x)) for x in lines]
+        for _x, m in parsed:
+            if isinstance(m, dict) and m.get("seen"):
+                t, ref = float(m.get("t", 0)), m["seen"]
+                if ref not in self.seen_at or t < self.seen_at[ref]:
+                    self.seen_at[ref] = t
+        live_ids, keep = set(), []
+        for x, m in parsed:
+            if isinstance(m, dict) and m.get("text") and self.alive(m, now):
+                live_ids.add(m.get("id"))
+        for x, m in parsed:
+            if not isinstance(m, dict):
+                continue
+            if m.get("text") and m.get("id") in live_ids:
+                keep.append(x)
+            elif m.get("seen") and m["seen"] in live_ids and now - float(m.get("t", 0)) < TTL_SECS:
                 keep.append(x)
         if len(keep) == len(lines) and end == size0:
             return                                      # nothing expired
@@ -493,6 +541,7 @@ class KrtChat(QtCore.QObject):
         self.store = ChatStore()
         self.messages = []
         self._seen = set()
+        self._receipted = set()
         self.unread = {}
         self.panel = None
         self.button = None
@@ -588,6 +637,10 @@ class KrtChat(QtCore.QObject):
             pass
 
     def _sync_indicator(self):
+        try:
+            self._mark_seen()
+        except Exception:
+            pass
         """Unread messages (KRT open or not): red speech-bubble on the KRT window icon + '(n) New message' in its
         title. If Maya or KRT is also minimised: the Maya taskbar button flashes. Back to normal once read."""
         try:
@@ -643,10 +696,10 @@ class KrtChat(QtCore.QObject):
         # expired messages disappear from the screen as well
         now = time.time()
         old_n = len(self.messages)
-        self.messages = [m for m in self.messages if now - float(m.get("t", 0)) < TTL_SECS]
+        self.messages = [m for m in self.messages if self.store.alive(m, now)]
         expired = len(self.messages) != old_n
         new = [m for m in new
-               if m.get("id") not in self._seen and now - float(m.get("t", 0)) < TTL_SECS]   # file re-read after a clean-up
+               if m.get("id") not in self._seen and self.store.alive(m, now)]   # file re-read after a clean-up
         if not new:
             if expired and self.panel.isVisible():
                 self.panel.render()
@@ -677,6 +730,30 @@ class KrtChat(QtCore.QObject):
         if self.panel.isVisible():
             self.panel.refresh_users()
             self.panel.render()
+
+    def _mark_seen(self):
+        """Messages shown on screen to me (chat page open, KRT active) are reported as READ -> they vanish 1 min later."""
+        if not (self.panel.isVisible() and self.win.isActiveWindow() and not self.win.isMinimized()):
+            return
+        me, cur = self.store.me, self.panel.current
+        sent = False
+        for m in list(self.messages):
+            mid = m.get("id")
+            if not mid or mid in self._receipted or m.get("from") == me:
+                continue
+            if cur == EVERYONE:
+                mine = m.get("to") == EVERYONE
+            else:
+                mine = m.get("from") == cur and m.get("to") == me
+            if not mine:
+                continue
+            self._receipted.add(mid)
+            try:
+                self.store.send_receipt(mid)
+                sent = True
+            except Exception:
+                self._receipted.discard(mid)        # drive not reachable - try again
+        return sent
 
     def host_panel(self, host):
         """The User Profile page that is on screen takes the (single) chat panel."""

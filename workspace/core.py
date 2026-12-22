@@ -323,17 +323,19 @@ class SessionWorkspace(WorkspacePc2Mixin, WorkspaceLogsMixin, WorkspaceStatusMix
         self.setup_default_panels()
 
     def set_rig_pass(self, n):
-        """1 = first pass rig (brown), 2 = second pass rig (dark green)."""
+        """1 = first pass rig (brown), 2 = second pass (dark green), 3 = third pass (dark blue)."""
         try:
-            n = 2 if int(n) == 2 else 1
+            n = int(n)
         except Exception:
             n = 1
+        if n not in (1, 2, 3):
+            n = 1
         self.rig_pass = n
-        col = "#1f6b3a" if n == 2 else "#8b5a2b"
+        col = {1: "#8b5a2b", 2: "#1f6b3a", 3: "#1f4e79"}[n]
+        name = {1: "first", 2: "second", 3: "third"}[n]
         self.btn_rig_pass.setText(str(n))
-        self.btn_rig_pass.setToolTip("Rig pass: {} ({}). Click to switch to {}. Saved in the KRT json and "
-                                     "written on every mesh at publish.".format(
-                                         n, "second pass" if n == 2 else "first pass", 1 if n == 2 else 2))
+        self.btn_rig_pass.setToolTip("Rig pass: {} ({} pass). Click to switch to {}. Saved in the KRT json and "
+                                     "written on every mesh at build and publish.".format(n, name, n % 3 + 1))
         self.btn_rig_pass.setStyleSheet(
             "QPushButton {{ background: {}; color: white; border: 1px solid #2bb5a8; padding: 6px;"
             " border-radius: 3px; font-weight: bold; }} QPushButton:hover {{ border-color: white; }}".format(col))
@@ -378,13 +380,38 @@ class SessionWorkspace(WorkspacePc2Mixin, WorkspaceLogsMixin, WorkspaceStatusMix
                 
         for path in self.session_manager.data["autosave_files"]:
             if os.path.exists(path):
-                item = QtWidgets.QListWidgetItem(os.path.basename(path))
+                item = QtWidgets.QListWidgetItem(self._autosave_label(path))
                 item.setToolTip(path); item.setData(QtCore.Qt.UserRole, path); self.list_autosave.addItem(item)
                 
         for path in self.session_manager.data["published_files"]:
             if os.path.exists(path):
                 item = QtWidgets.QListWidgetItem(os.path.basename(path))
                 item.setToolTip(path); item.setData(QtCore.Qt.UserRole, path); self.list_published.addItem(item)
+
+    _AUTOSAVE_NAMES = {}
+
+    def _autosave_label(self, path):
+        """'Soldier_rig   |  tab 2  |  19 Dec 2026  15:48:59' instead of the raw autosave_<numbers>.json name."""
+        base = os.path.basename(path)
+        m = re.match(r"^autosave_\d{14}_\d+_(\d+)_(\d{8}_\d{6})\.json$", base)
+        if not m:
+            return base
+        name = self._AUTOSAVE_NAMES.get(path)
+        if name is None:
+            name = ""
+            try:
+                if os.path.getsize(path) < 20 * 1024 * 1024:
+                    with open(path, "r") as f:
+                        name = str(json.load(f).get("rig_name", "") or "").strip()
+            except Exception:
+                name = ""
+            self._AUTOSAVE_NAMES[path] = name or "Untitled rig"
+            name = self._AUTOSAVE_NAMES[path]
+        try:
+            when = time.strftime("%d %b %Y  %H:%M:%S", time.strptime(m.group(2), "%Y%m%d_%H%M%S"))
+        except Exception:
+            when = m.group(2)
+        return "{}   |  tab {}  |  {}".format(name, int(m.group(1)) + 1, when)
 
     def load_from_list(self, item):
         path = item.data(QtCore.Qt.UserRole)

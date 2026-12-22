@@ -130,6 +130,14 @@ class AyonPublishDialog(QtWidgets.QDialog):
         # ── Root layout ───────────────────────────────────────────────
         root = QtWidgets.QVBoxLayout(self)
 
+        # On top: which version each product will get when this publish finishes.
+        self.lbl_next_versions = QtWidgets.QLabel("")
+        self.lbl_next_versions.setWordWrap(True)
+        self.lbl_next_versions.setStyleSheet(
+            "QLabel { background: #1f3a2e; color: #7be0a8; border: 1px solid #2f6b4f; "
+            "border-radius: 4px; padding: 6px; font-weight: bold; }")
+        root.addWidget(self.lbl_next_versions)
+
         # Check AYON connectivity once at open
         try:
             ayon_api.get_base_url()
@@ -353,6 +361,10 @@ class AyonPublishDialog(QtWidgets.QDialog):
         self.cmb_folder.currentTextChanged.connect(self.on_folder_changed)
 
         # ── Populate ──────────────────────────────────────────────────
+        for _c in (self.cmb_prod_rig, self.cmb_prod_work, self.cmb_prod_review):
+            _c.currentTextChanged.connect(lambda *_: self._refresh_next_versions())
+        for _k in (self.chk_publish_rig, self.chk_publish_work, self.chk_publish_review):
+            _k.toggled.connect(lambda *_: self._refresh_next_versions())
         self.populate_projects()
         self.refresh_package_files()
 
@@ -389,7 +401,34 @@ class AyonPublishDialog(QtWidgets.QDialog):
         except Exception as e:
             cmds.warning(f"[AYON] Could not load folders: {e}")
 
+    def _refresh_next_versions(self):
+        """Show the version each ticked product will become after publishing."""
+        try:
+            project = self.cmb_project.currentText()
+            fid = self.folder_data.get(self.cmb_folder.currentText())
+            if not project or not fid:
+                self.lbl_next_versions.setText("Next version: pick a folder first")
+                return
+            existing = {p["name"].lower(): p["id"] for p in
+                        ayon_api.get_products(project, folder_ids=[fid], fields=["name", "id"])}
+            parts = []
+            for chk, cmb in ((self.chk_publish_rig, self.cmb_prod_rig),
+                             (self.chk_publish_work, self.cmb_prod_work),
+                             (self.chk_publish_review, self.cmb_prod_review)):
+                name = cmb.currentText().strip()
+                if not chk.isChecked() or not name:
+                    continue
+                pid = existing.get(name.lower())
+                last = ayon_api.get_last_version_by_product_id(project, pid, fields=["version"]) if pid else None
+                n = (last["version"] + 1) if last else 1
+                parts.append("%s  v%03d%s" % (name, n, "" if last else "  (new)"))
+            self.lbl_next_versions.setText(
+                "This publish will create:   " + "   |   ".join(parts) if parts else "Nothing ticked to publish")
+        except Exception as e:
+            self.lbl_next_versions.setText("Next version: could not read (%s)" % e)
+
     def on_folder_changed(self, folder_path):
+        QtCore.QTimer.singleShot(0, self._refresh_next_versions)
         self.cmb_task.clear()
         self.cmb_prod_rig.clear()
         self.cmb_prod_work.clear()

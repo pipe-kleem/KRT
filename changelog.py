@@ -1,4 +1,4 @@
-"""KRT changelog - shown in the UI (the version button in the top bar).
+﻿"""KRT changelog - shown in the UI (the version button in the top bar).
 
 Add a new entry at the TOP of ENTRIES every time __version__ is bumped:
     {"version": "46.5", "date": "YYYY-MM-DD HH:MM", "changes": ["...", "..."]}
@@ -7,10 +7,16 @@ Keep it newest-first. The newest entry should match __version__ in __init__.py.
 
 ENTRIES = [
     {"version": "46.52", "date": "2026-11-30 12:00", "changes": [
+        "User Profile notes: also kept as a backup copy in Documents/KRT_Notes/user_notes.txt (outside KRT), restored automatically if the notes in KRT come back empty - they survive KRT updates / re-installs.",
+        "Autosaves list: entries now read like \"Rig name | tab 2 | 19 Dec 2026 15:48:59\" instead of autosave_<numbers>.json (hover for the real file).",
+        "Initialize Project: when a KRT json is already open, its own panels are kept instead of being replaced by the default panels (folders, Rig Root and utils are still set up).",
+        "Control Shapes panel: Select button next to the Pattern field - selects the controls the pattern(s) match.",
+        "KRT Chat: a message is deleted 1 minute after it has been read (screen and file); a message nobody reads is still removed after 10 minutes.",
+        "Control Shapes panel: the Pattern text is now restored when a KRT json is loaded (it was saved but reset to *ctl), and pattern matching ignores upper/lower case.",
         "After a successful publish (with the Hari Bol animation) a small window shows the published rig path with a Copy path button, to share with the animator.",
         "Rig & Model Status: new Check button (read only) - compares the Model / CC version in the newest rigMain publish comment (AYON) with the versions the table shows, in its own window; the table is unchanged. Only rigs published with the default comment can be checked.",
-        "Rig pass button (1 brown / 2 dark green, click to toggle) next to the versions dot: saved in the KRT json and written as attribute rig_pass on every mesh inside *_geo after Build Current LOD and at publish.",
-        "Web Browser: new globe button in the left bar (above User Profile) - Chrome-style tabs, back/forward/reload/home, search-or-address bar, opens YouTube by default, logins are remembered.",
+        "Rig pass button (1 brown / 2 dark green / 3 dark blue, click to cycle) next to the versions dot: saved in the KRT json and written as attribute rig_pass on every mesh inside *_geo after Build Current LOD and at publish.",
+        "Web Browser: new globe button in the left bar (above User Profile) - Chrome-style tabs (+ button next to Home and at the tab bar, Ctrl+T new tab, Ctrl+W close, Ctrl+L address bar, links that open a new window open as tabs), back/forward/reload/home, search-or-address bar, opens YouTube by default, logins are remembered.",
         "Drag & drop installer now VERIFIES the install: after copying it compares every file with the source (size + exact content for scripts) and prints an INSTALL CHECK summary in the Script Editor (files checked / identical / missing / different, import location + version, 'EVERYTHING INSTALLED PROPERLY' or the list of problems). The final dialog says whether the check passed.",
         "Initialize Project: the PUBLISH PATH panel now points at the project's rig folder (<Rig Root>/rig) automatically instead of '.' (the Rig Root itself).",
         "Right-click menu of any panel whose field points at an existing .json / .jskin file (KRT json, skin, control shapes, data ...) now has 'Edit code in VS Code (<file>)'; without VS Code the file opens in KRT's simple editor.",

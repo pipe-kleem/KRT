@@ -147,34 +147,51 @@ _PATH_WINDOWS = []
 
 
 def show_published_path(path):
-    """Small window with the published rig path and a Copy button (to share with the animator). Never raises."""
+    """Compact card with the published rig path and ONE Copy button. It sits near the bottom of the Maya window, so it never covers the text. Never raises."""
     try:
-        d = QtWidgets.QDialog(_maya_window())
-        d.setWindowTitle("Published rig - share with animator")
-        d.setWindowFlags(d.windowFlags() | QtCore.Qt.WindowStaysOnTopHint)
-        d.setMinimumWidth(620)
+        parent = _maya_window()
+        d = QtWidgets.QDialog(parent)
+        d.setWindowTitle("Rig published")
+        d.setWindowFlags(QtCore.Qt.Tool | QtCore.Qt.WindowStaysOnTopHint | QtCore.Qt.WindowCloseButtonHint)
+        d.setFixedWidth(560)
+        d.setStyleSheet(
+            "QDialog { background: #232629; }"
+            "QLabel#t { color: #e8e8e8; font-size: 14px; font-weight: bold; }"
+            "QLabel#p { color: #9ad0c8; background: #181a1c; border: 1px solid #3a3d40; border-radius: 4px; padding: 7px; }"
+            "QPushButton { background: #2e7d32; color: white; border: none; border-radius: 4px; padding: 9px; font-weight: bold; }"
+            "QPushButton:hover { background: #388e3c; }")
         lay = QtWidgets.QVBoxLayout(d)
-        lay.addWidget(QtWidgets.QLabel("<b>Rig published.</b> Path for the animator:"))
-        row = QtWidgets.QHBoxLayout()
-        field = QtWidgets.QLineEdit(path)
-        field.setReadOnly(True)
-        field.setCursorPosition(0)
+        lay.setContentsMargins(16, 14, 16, 14)
+        lay.setSpacing(10)
+        title = QtWidgets.QLabel("Rig published - path for the animator")
+        title.setObjectName("t")
+        lay.addWidget(title)
+        lbl = QtWidgets.QLabel(path)
+        lbl.setObjectName("p")
+        lbl.setWordWrap(True)
+        lbl.setTextInteractionFlags(QtCore.Qt.TextSelectableByMouse)
+        lay.addWidget(lbl)
         btn = QtWidgets.QPushButton("Copy path")
+        btn.setCursor(QtCore.Qt.PointingHandCursor)
 
         def _copy():
             QtWidgets.QApplication.clipboard().setText(path)
-            btn.setText("Copied!")
+            btn.setText("Copied \u2713")
         btn.clicked.connect(_copy)
-        row.addWidget(field, 1)
-        row.addWidget(btn)
-        lay.addLayout(row)
-        close = QtWidgets.QPushButton("Close")
-        close.clicked.connect(d.close)
-        lay.addWidget(close, 0, QtCore.Qt.AlignRight)
+        lay.addWidget(btn)
+
+        def _show():
+            try:
+                d.adjustSize()
+                g = parent.frameGeometry() if parent is not None else QtWidgets.QApplication.primaryScreen().geometry()
+                d.move(g.center().x() - d.width() // 2, g.bottom() - d.height() - int(g.height() * 0.08))
+                d.show()
+                d.raise_()
+            except Exception as e:
+                print("[KRT] published-path window skipped: %s" % e)
+
         _PATH_WINDOWS.append(d)
         d.finished.connect(lambda *_: _PATH_WINDOWS.remove(d) if d in _PATH_WINDOWS else None)
-        d.show()
-        d.raise_()
+        QtCore.QTimer.singleShot(600, _show)
     except Exception as e:
         print("[KRT] published-path window skipped: %s" % e)
-

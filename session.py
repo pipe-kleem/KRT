@@ -158,12 +158,38 @@ class SessionManager:
         self.data["autosave_files"] = keep
         self.save_session()
 
+    # Notes also get a second copy OUTSIDE KRT's own folders (Documents/KRT_Notes), so they survive a KRT update or
+    # re-install, a different Maya version or a damaged session_data.json.
+    NOTES_BACKUP = os.path.join(os.path.expanduser("~"), "Documents", "KRT_Notes", "user_notes.txt")
+
     def get_notes(self):
-        return self.data.get("user_notes", "")
+        text = self.data.get("user_notes", "")
+        if not text and os.path.isfile(self.NOTES_BACKUP):
+            try:
+                with open(self.NOTES_BACKUP, "r", encoding="utf-8") as f:
+                    text = f.read()
+                if text:
+                    self.data["user_notes"] = text          # restored from the backup copy
+            except Exception:
+                pass
+        elif text and not os.path.isfile(self.NOTES_BACKUP):
+            self.set_notes(text)                            # first start with this version: create the backup now
+        return text
 
     def set_notes(self, text):
         self.data["user_notes"] = text
         self.save_session()
+        try:
+            folder = os.path.dirname(self.NOTES_BACKUP)
+            os.makedirs(folder, exist_ok=True)
+            # never overwrite a non-empty backup with an empty note: keep the old one as .bak
+            if not text.strip() and os.path.isfile(self.NOTES_BACKUP) and os.path.getsize(self.NOTES_BACKUP) > 0:
+                import shutil
+                shutil.copy2(self.NOTES_BACKUP, self.NOTES_BACKUP + ".bak")
+            with open(self.NOTES_BACKUP, "w", encoding="utf-8") as f:
+                f.write(text)
+        except Exception:
+            pass
 
     def get_recent_modules(self):
         return self.data.get("recent_modules", [])

@@ -27,8 +27,8 @@ from ..compat import QtWidgets, QtCore, QtGui
 CHAT_DIR = r"P:\rigging_team\Pipeline_share\text"
 CHAT_FILE = "krt_chat.dat"
 POLL_MS = 3000            # how often the chat file is checked
-BEAT_EVERY = 8            # presence heartbeat every N polls (~24 s)
-ONLINE_SECS = 70          # seen within this many seconds = online
+BEAT_EVERY = 4            # presence heartbeat every N polls (~12 s)
+ONLINE_SECS = 120         # seen within this many seconds = online
 HISTORY_LINES = 1500      # only the newest lines are loaded
 EVERYONE = "*"
 TTL_SECS = 600            # a message nobody has read is removed after 10 minutes (screen AND file)
@@ -79,6 +79,16 @@ def my_name():
         return getpass.getuser()
     except Exception:
         return os.environ.get("USERNAME", "user")
+
+
+def _has_cc():
+    """This PC has Character Creator + the studio exporter tool (others may ask me for a CC export)."""
+    try:
+        import glob
+        return bool(glob.glob(r"C:\Program Files\Reallusion\Character Creator *\Bin64\CharacterCreator.exe")) and \
+            os.path.isfile(os.path.join(os.environ.get("KRT_CC_EXPORTER_TOOL", r"C:\Pipeline\CCExporterTool"), "maya_cc_export.py"))
+    except Exception:
+        return False
 
 
 class ChatStore(object):
@@ -221,18 +231,50 @@ class ChatStore(object):
     def _pres_file(self, user):
         return os.path.join(self.pres, hashlib.sha256(user.encode("utf-8")).hexdigest()[:20] + ".dat")
 
+    def _now_ref(self):
+        """'Now' on the SERVER's clock: presence age is judged against my own just-written heartbeat file, so PCs whose
+        clocks differ by minutes no longer flicker online/offline for each other. Falls back to the local clock."""
+        try:
+            fp = self._pres_file(self.me)
+            if not os.path.isfile(fp) or time.time() - os.path.getmtime(fp) > 5:
+                self.beat()
+            return os.path.getmtime(fp)
+        except Exception:
+            return time.time()
+
     def beat(self):
         try:
             os.makedirs(self.pres, exist_ok=True)
             with open(self._pres_file(self.me), "wb") as f:
-                f.write(seal({"user": self.me, "t": time.time()}))
+                f.write(seal({"user": self.me, "t": time.time(), "cc": _has_cc()}))
         except Exception:
             pass
+
+    def people_cc(self):
+        """{user: (online, has_cc)} - has_cc is True/False, or None when that PC runs a KRT too old (or not restarted since the update) to report it."""
+        out = {}
+        now = self._now_ref()
+        try:
+            for fn in os.listdir(self.pres):
+                if fn.endswith(".dat"):
+                    fp = os.path.join(self.pres, fn)
+                    try:
+                        with open(fp, "rb") as f:
+                            d = unseal(f.read()) or {}
+                        t = os.path.getmtime(fp)
+                    except Exception:
+                        continue
+                    if d.get("user"):
+                        out[d["user"]] = ((now - t) < ONLINE_SECS, bool(d.get("cc")) if "cc" in d else None)
+        except Exception:
+            pass
+        out.pop(self.me, None)
+        return out
 
     def people(self):
         """{user: online(bool)} - everybody who was ever seen in KRT chat (never includes me)."""
         out = {}
-        now = time.time()
+        now = self._now_ref()
         try:
             for fn in os.listdir(self.pres):
                 if fn.endswith(".dat"):
@@ -683,8 +725,33 @@ class KrtChat(QtCore.QObject):
             pass
         key = next(iter(self.unread), None)
         self.open(key)
+    def _cc_poll(self):
+        """Somebody asked me for a Character Creator export (needs CC on this PC): ask, then run it in the background."""
+        if not _has_cc() or getattr(self, "_cc_busy", None) is not None and not self._cc_busy.done:
+            return
+        from ..PanelScripts import cc_fbx_export as ccx
+        reqs = ccx.pending_requests(self.store.me)
+        if not reqs:
+            return
+        r = reqs[0]
+        box = QtWidgets.QMessageBox(self.win)
+        box.setWindowTitle("Character Creator request")
+        box.setIcon(QtWidgets.QMessageBox.Question)
+        box.setText("%s asks you to export a Character Creator project to FBX (with QC videos).\n\n%s\n\n"
+                    "Character Creator will open on this PC for a few minutes. Accept?" % (r.get("from"), r.get("cc_file")))
+        box.setStandardButtons(QtWidgets.QMessageBox.Yes | QtWidgets.QMessageBox.No)
+        if (box.exec() if hasattr(box, "exec") else box.exec_()) == QtWidgets.QMessageBox.Yes:
+            self._cc_busy = ccx.accept_request(self.store.me, r)
+        else:
+            ccx.decline_request(self.store.me, r)
+
     def poll(self):
         self._n += 1
+        if self._n % 2 == 0:
+            try:
+                self._cc_poll()
+            except Exception:
+                pass
         try:
             if self._n % BEAT_EVERY == 1:
                 self.store.beat()

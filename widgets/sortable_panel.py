@@ -573,6 +573,51 @@ class SortablePanel(CollapseMixin, SelectableMixin, CacheMixin, QtWidgets.QFrame
             cc_row2.addWidget(self.lbl_cc_out)
             cc_row2.addStretch()
             main_layout.addLayout(cc_row2)
+
+            # CC project -> FBX (+ QC video) through Character Creator, run in the background.
+            cc_ex = QtWidgets.QHBoxLayout()
+            cc_ex.setContentsMargins(25, 0, 0, 0)
+            cc_ex.addWidget(QtWidgets.QLabel("CC Project:"))
+            self.cc_project_field = QtWidgets.QLineEdit()
+            self.cc_project_field.setPlaceholderText(".ccProject / .ccAvatar to export (only loaded, never saved)")
+            cc_ex.addWidget(self.cc_project_field)
+            btn_ccp = QtWidgets.QPushButton("...")
+            btn_ccp.setFixedWidth(30)
+            btn_ccp.clicked.connect(self._cc_export_browse)
+            cc_ex.addWidget(btn_ccp)
+            cc_ex.addWidget(QtWidgets.QLabel("QC video:"))
+            self.cmb_cc_qc = QtWidgets.QComboBox()
+            self.cmb_cc_qc.addItems(["Off", "Male", "Female", "Both"])
+            self.cmb_cc_qc.setCurrentText("Both")
+            self.cmb_cc_qc.setToolTip("Face-only video of CC's expression animation, saved next to the FBX.")
+            cc_ex.addWidget(self.cmb_cc_qc)
+            cc_ex.addWidget(QtWidgets.QLabel("Mesh level:"))
+            self.cmb_cc_level = QtWidgets.QComboBox()
+            self.cmb_cc_level.addItems(["0 - base mesh", "1 - subdivided once", "2 - subdivided twice"])
+            self.cmb_cc_level.setCurrentIndex(2)
+            self.cmb_cc_level.setToolTip("Mesh detail of the exported FBX (CC's export 'SubD' level). 2 = the studio default.")
+            cc_ex.addWidget(self.cmb_cc_level)
+            self.btn_cc_export = QtWidgets.QPushButton("Export FBX + QC (CC)")
+            self.btn_cc_export.setStyleSheet("background-color: #5a7d2b; color: white; font-weight: bold; padding: 4px 10px;")
+            self.btn_cc_export.setToolTip("Starts Character Creator in the background, exports the FBX (Maya preset) into\n"
+                                          "<Rig Root>/cc_rig/cc_export and puts the FBX path in the field above.")
+            self.btn_cc_export.clicked.connect(self._cc_export_start)
+            cc_ex.addWidget(self.btn_cc_export)
+            main_layout.addLayout(cc_ex)
+            self.lbl_cc_export = QtWidgets.QLabel("")
+            self.lbl_cc_export.setStyleSheet("color: #9ad0c8; margin-left: 25px;")
+            main_layout.addWidget(self.lbl_cc_export)
+            self.bar_cc_export = QtWidgets.QProgressBar()
+            self.bar_cc_export.setRange(0, 100)
+            self.bar_cc_export.setFixedHeight(14)
+            self.bar_cc_export.setStyleSheet("QProgressBar{margin-left:25px;margin-right:12px;border:1px solid #444;border-radius:3px;"
+                                             "background:#1d1d1d;color:#ddd;font-size:10px;text-align:center;}"
+                                             "QProgressBar::chunk{background:#2bb3a6;border-radius:2px;}")
+            self.bar_cc_export.hide()
+            main_layout.addWidget(self.bar_cc_export)
+            self._cc_job = None
+            self._cc_qc_win = None
+            self._cc_qc_shown = False
             self.cc_version_field.textChanged.connect(self._update_cc_output_label)
             self._update_cc_output_label()
 
@@ -1116,6 +1161,154 @@ class SortablePanel(CollapseMixin, SelectableMixin, CacheMixin, QtWidgets.QFrame
         if hasattr(self, "lbl_cc_out"):
             self.lbl_cc_out.setText("→ " + self._cc_output_path())
 
+    # -- CC project -> QC video review -> FBX (background thread, see PanelScripts/cc_fbx_export.py) --
+    def _cc_export_browse(self):
+        res = file_dialog2(fm=1, caption="Select CC project", ff="CC files (*.ccProject *.ccAvatar);;All files (*.*)")
+        if res:
+            self.cc_project_field.setText(res[0])
+
+    @staticmethod
+    def _is_shared_path(path):
+        """True for a UNC path or a network drive (another PC can see it)."""
+        try:
+            import ctypes
+            if path.startswith("\\\\") or path.startswith("//"):
+                return True
+            drive = os.path.splitdrive(os.path.abspath(path))[0] + "\\"
+            return ctypes.windll.kernel32.GetDriveTypeW(drive) == 4
+        except Exception:
+            return False
+
+    def _cc_pick_remote_user(self):
+        """No Character Creator here: list the online KRT users who have it and ask who should do it."""
+        chat = getattr(self.workspace.main_window, "chat", None)
+        if chat is None or not chat.store.available():
+            QtWidgets.QMessageBox.warning(self, "Character Creator", "Character Creator is not installed on this PC and the KRT chat "
+                                          "(needed to find other users) is not reachable.")
+            return None
+        allp = chat.store.people_cc()
+        people = [(u, ) for u, (online, cc) in sorted(allp.items()) if online and cc]
+        if not people:
+            old = sorted(u for u, (online, cc) in allp.items() if online and cc is None)
+            msg = "Character Creator is not installed on this PC, and no online KRT user with Character Creator was found right now."
+            if old:
+                msg += ("\n\nOnline but cannot report Character Creator (their KRT is old - they need to update KRT and restart Maya):\n  "
+                        + ", ".join(old))
+            QtWidgets.QMessageBox.information(self, "Character Creator", msg)
+            return None
+        names = [u for (u, ) in people]
+        user, ok = QtWidgets.QInputDialog.getItem(self, "Request Character Creator export",
+                                                  "Character Creator is not installed on this PC.\nWho should run it? (online users with CC)",
+                                                  names, 0, False)
+        return (user, chat.store.me) if ok and user else None
+
+    def _cc_export_start(self):
+        from ..PanelScripts import cc_fbx_export
+        if self._cc_job is not None and not self._cc_job.done:
+            cmds.warning("[KRT CC] An export is already running.")
+            return
+        root = self.workspace.rig_root() if hasattr(self.workspace, "rig_root") else ""
+        if not root:
+            cmds.warning("[KRT CC] Rig Root is not set - the FBX is saved under <Rig Root>/cc_rig/cc_export.")
+            return
+        proj = self.workspace.resolve_path(self.cc_project_field.text()) if self.cc_project_field.text() else ""
+        name = os.path.splitext(os.path.basename(proj))[0] or "cc_character"
+        out_dir = os.path.join(root, "cc_rig", "cc_export")
+        qc = self.cmb_cc_qc.currentText()
+        lvl = self.cmb_cc_level.currentIndex()
+        try:
+            if cc_fbx_export.local_available():
+                self._cc_job = cc_fbx_export.start(proj, out_dir, name, qc, lvl)
+            else:
+                pick = self._cc_pick_remote_user()
+                if not pick:
+                    return
+                if not self._is_shared_path(out_dir):
+                    QtWidgets.QMessageBox.warning(self, "Character Creator", "The output folder is not on a shared drive, so the other "
+                                                  "user's PC cannot write the FBX there:\n" + out_dir)
+                    return
+                self._cc_job = cc_fbx_export.start_remote(pick[0], pick[1], proj, out_dir, name, qc, lvl)
+        except Exception as e:
+            self.lbl_cc_export.setText("<span style='color:#e57373'>%s</span>" % e)
+            cmds.warning("[KRT CC] " + str(e))
+            return
+        self._cc_qc_shown = False
+        self._cc_qc_win = None
+        self.btn_cc_export.setEnabled(False)
+        self._cc_timer = QtCore.QTimer(self)
+        self._cc_timer.setInterval(1000)
+        self._cc_timer.timeout.connect(self._cc_export_poll)
+        self._cc_timer.start()
+        self._cc_export_poll()
+
+    def _cc_show_qc(self, job):
+        try:
+            from .cc_qc_window import CcQcWindow
+            win = CcQcWindow(job.videos, self.window())
+            self._cc_qc_win = win
+            win.finished.connect(lambda *_: self._cc_qc_done(job, win))
+            win.show()
+            win.raise_()
+            win.activateWindow()
+            cmds.warning("[KRT CC] QC window opened (%d video(s))." % len(job.videos))
+        except Exception:
+            import traceback
+            traceback.print_exc()
+            cmds.warning("[KRT CC] QC window failed - using the simple question box instead.")
+            # fallback so the CC PC is never left waiting: play in the system player and ask
+            try:
+                for v in job.videos:
+                    os.startfile(v)
+            except Exception:
+                pass
+            box = QtWidgets.QMessageBox(self.window())
+            box.setWindowTitle("CC face QC")
+            box.setText("Check the face videos (opened in your video player):\n\n" + "\n".join(job.videos) +
+                        "\n\nOK exports the FBX. Reject exports nothing.")
+            ok = box.addButton("QC OK - Export FBX", QtWidgets.QMessageBox.AcceptRole)
+            box.addButton("Reject", QtWidgets.QMessageBox.RejectRole)
+            box.setModal(False)
+            box.buttonClicked.connect(lambda b: setattr(job, "decision", "ok" if b is ok else "reject"))
+            self._cc_qc_box = box
+            box.show()
+
+    def _cc_qc_done(self, job, win):
+        job.decision = win.decision or "reject"
+        self._cc_qc_win = None
+
+    def _cc_export_poll(self):
+        from ..PanelScripts import cc_fbx_export
+        job = self._cc_job
+        if job is None:
+            return
+        el = int(time.time() - job.t0)
+        if job.phase == "qc_ready" and not self._cc_qc_shown and job.decision is None:
+            self._cc_qc_shown = True
+            self._cc_show_qc(job)
+        if not job.done:
+            txt = "%s   (%d:%02d)" % (job.status, el // 60, el % 60)
+            self.lbl_cc_export.setText(txt)
+            self.bar_cc_export.setValue(int(cc_fbx_export.progress(job)))
+            self.bar_cc_export.show()
+            return
+        self._cc_timer.stop()
+        self.bar_cc_export.setValue(100)
+        QtCore.QTimer.singleShot(2500, self.bar_cc_export.hide)
+        self.btn_cc_export.setEnabled(True)
+        if job.error:
+            self.lbl_cc_export.setText("<span style='color:#e57373'>CC export failed: %s</span>" % job.error)
+            cmds.warning("[KRT CC] CC export failed: " + job.error)
+            return
+        if job.phase == "rejected" or not job.fbx:
+            self.lbl_cc_export.setText("QC rejected - nothing was exported.")
+            return
+        self.field.setText(self.workspace.relativize_path(job.fbx.replace("\\", "/")))
+        msg = "Done: FBX %ds" % job.t_fbx
+        if job.t_video:
+            msg += " (QC render %ds, temporary videos deleted)" % job.t_video
+        self.lbl_cc_export.setText(msg + "  -  " + job.fbx)
+        cmds.warning("[KRT CC] " + msg + " -> " + job.fbx)
+
     def _cc_delete_from_selection(self):
         """'soldier1:grp|soldier1:Boots' -> 'Boots': take the leaf of the DAG
         path, then drop the namespace, since namespaces are gone by the
@@ -1506,7 +1699,9 @@ class SortablePanel(CollapseMixin, SelectableMixin, CacheMixin, QtWidgets.QFrame
                     "cc_tex_dir": self.workspace.relativize_path(self.cc_tex_field.text()),
                     "cc_new_scene": self.chk_cc_new_scene.isChecked(),
                     "cc_delete_meshes": self.cc_delete_field.text(),
-                    "cc_face_gui_pos": self.cc_face_gui_field.text()}
+                    "cc_face_gui_pos": self.cc_face_gui_field.text(),
+                    "cc_project": self.workspace.relativize_path(self.cc_project_field.text()),
+                    "cc_qc": self.cmb_cc_qc.currentText(), "cc_level": self.cmb_cc_level.currentIndex()}
         if self.p_type == "IMPORT_BLEND":
             return {"asset_name": self.asset_name_field.text(),
                     "blend_path": self.workspace.relativize_path(self.blend_field.text()),
@@ -1542,6 +1737,9 @@ class SortablePanel(CollapseMixin, SelectableMixin, CacheMixin, QtWidgets.QFrame
             if "cc_new_scene" in data: self.chk_cc_new_scene.setChecked(bool(data["cc_new_scene"]))
             if data.get("cc_delete_meshes"): self.cc_delete_field.setText(data["cc_delete_meshes"])
             if data.get("cc_face_gui_pos"): self.cc_face_gui_field.setText(data["cc_face_gui_pos"])
+            if data.get("cc_project"): self.cc_project_field.setText(data["cc_project"])
+            if data.get("cc_qc"): self.cmb_cc_qc.setCurrentText(data["cc_qc"])
+        if data.get("cc_level") is not None: self.cmb_cc_level.setCurrentIndex(int(data["cc_level"]))
         if self.p_type in ("IMPORT_3D", "IMPORT_LOD", "IMPORT_BLEND") and "delete_ai" in data:
             self.chk_delete_ai.setChecked(bool(data["delete_ai"]))
         if self.p_type == "IMPORT_BLEND":

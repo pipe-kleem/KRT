@@ -6,6 +6,13 @@ Keep it newest-first. The newest entry should match __version__ in __init__.py.
 """
 
 ENTRIES = [
+    {"version": "46.53", "date": "2026-12-26 12:00", "changes": [
+        "CC Import panel: new 'Export FBX + QC (CC)' - exports the FBX (+ .fbxkey, .json, textures) from Character Creator automatically from a .ccProject, like the Blender ABC export. Options: QC video (Off/Male/Female/Both, default Both) and Mesh level (0/1/2, default 2). Saved with the panel.",
+        "QC: head-only face render of CC's expression animation (relative crop, works for any character size) shown in a small QC window; QC OK exports the FBX, Reject exports nothing, the temporary videos are deleted afterwards. A percent bar shows the real progress reported by the Character Creator PC.",
+        "No Character Creator on this PC: KRT lists the online KRT users who have it (presence now reports CC) and sends them the job; they get an Accept/Decline box. State files are written robustly on the share, the other PC never hangs waiting, and the requester is released when the job finishes.",
+        "Character Creator is closed cleanly after each job (no 'Unsaved project data' or 'Rendering will now stop' boxes); CC recovery temp data is cleared.",
+        "Chat presence: online check no longer depends on the PCs' clocks, heartbeat every ~12 s, online for 120 s; users with an old KRT are named when no CC user is found.",
+    ]},
     {"version": "46.52", "date": "2026-11-30 12:00", "changes": [
         "User Profile notes: also kept as a backup copy in Documents/KRT_Notes/user_notes.txt (outside KRT), restored automatically if the notes in KRT come back empty - they survive KRT updates / re-installs.",
         "Autosaves list: entries now read like \"Rig name | tab 2 | 19 Dec 2026 15:48:59\" instead of autosave_<numbers>.json (hover for the real file).",
